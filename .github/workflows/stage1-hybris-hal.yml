@@ -71,18 +71,25 @@ jobs:
           repo sync -c --no-clone-bundle --no-tags --optimized-fetch --prune --force-sync -j8
           echo "=== Disk right after repo sync ==="
           df -h
-          echo "=== Reclaiming ~55+ GB from .repo git objects ==="
+          echo "=== Reclaiming ~55+ GB from .repo git objects & dereferencing vndk/v29 ==="
           rm -rf .repo
           find . -maxdepth 5 -name '.git' -type l -delete 2>/dev/null || true
+          # Keep only the 4 tiny protobuf .so files referenced by hardware/lineage/compat/vndk/v29
+          for f in hardware/lineage/compat/vndk/v29/arm/*.so hardware/lineage/compat/vndk/v29/arm64/*.so; do
+            if [ -L "$f" ] && [ -e "$f" ]; then
+              cp -L "$f" "${f}.real" && mv -f "${f}.real" "$f"
+            fi
+          done
+          rm -rf prebuilts/vndk/v29 2>/dev/null || true
           echo "=== Top directories in ANDROID_ROOT ==="
           du -sh * 2>/dev/null | sort -rh | head -n 15
-          echo "=== Re-enabling 8 GB swapfile to prevent OOM during Soong/lld links ==="
+          echo "=== Enabling 8 GB swapfile to prevent OOM ==="
           sudo fallocate -l 8G /swapfile
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
           sudo swapon /swapfile
           free -h
-          echo "=== Disk AFTER reclaiming .repo + 8G swap ==="
+          echo "=== Disk AFTER cleanup + 8G swap ==="
           df -h
 
       - name: Apply hybris-21.0 patches, Sailfish kernel config, and r8q mountpoints
@@ -90,7 +97,7 @@ jobs:
           cd "$ANDROID_ROOT"
           echo "=== 1. Apply mer-hybris hybris-patches ==="
           bash hybris-patches/apply-patches.sh
-          echo "=== 1b. Guard nil dep in build/soong/java/ravenwood.go under ALLOW_MISSING_DEPENDENCIES ==="
+          echo "=== 1b. Guard nil dep in build/soong/java/ravenwood.go ==="
           python3 "$GITHUB_WORKSPACE/port-repo/patches/patch_soong_ravenwood.py" build/soong/java/ravenwood.go
           echo "=== 2. Patch hybris-boot/fixup-mountpoints for r8q ==="
           python3 "$GITHUB_WORKSPACE/port-repo/patches/patch_fixup_mountpoints.py" hybris/hybris-boot/fixup-mountpoints
@@ -101,13 +108,11 @@ jobs:
             printf '\n# Sailfish OS 5.0 HADK kernel config fragment\nTARGET_KERNEL_CONFIG += vendor/samsung/r8q_sailfish.config\n' \
               >> device/samsung/r8q/BoardConfig.mk
           fi
-          # Allow hybris-boot.img to find fstab.qcom cleanly in device/samsung/sm8250-common
-          echo "=== Verify fstab discovery ==="
+          echo "=== Verify fstab & BoardConfig ==="
           find device/samsung -name '*fstab*'
-          echo "=== Verify kernel config fragment ==="
           tail -n 10 device/samsung/r8q/BoardConfig.mk
 
-      - name: Build SM8250 kernel, dtboimage, hybris-boot & hybris-recovery
+      - name: Phase 1 - Build SM8250 kernel, dtbimage & dtboimage
         run: |
           cd "$ANDROID_ROOT"
           export OUT_DIR="$OUT_DIR"
@@ -118,40 +123,18 @@ jobs:
           set +u
           source build/envsetup.sh
           lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
-          ( while true; do sleep 180; echo "[MON] $(date -u +%H:%M:%S) disk=$(df -h / | awk 'NR==2{print $4"("$5")"}') mem=$(free -h | awk '/Mem:/{print $3"/"$2}') swap=$(free -h | awk '/Swap:/{print $3"/"$2}')"; done ) &
-          MON_PID=$!
-          trap "kill $MON_PID 2>/dev/null || true" EXIT
-          echo "=== Phase 1: Building bootimage + dtboimage + hybris-boot + hybris-recovery (-j3) ==="
-          m -j3 bootimage dtboimage hybris-boot hybris-recovery
-          echo "=== Phase 1 outputs ==="
-          ls -lh "$OUT_DIR/target/product/r8q/hybris-boot.img" "$OUT_DIR/target/product/r8q/dtbo.img" "$OUT_DIR/target/product/r8q/dtb.img" "$OUT_DIR/target/product/r8q/kernel" || true
+          echo "=== Building SM8250 kernel + dtbimage + dtboimage (-j2, nice) ==="
+          nice -n 10 ionice -c 2 -n 7 m -j2 kernel dtbimage dtboimage
+          echo "=== Kernel outputs ==="
+          ls -lh "$OUT_DIR/target/product/r8q/kernel" "$OUT_DIR/target/product/r8q/dtb.img" "$OUT_DIR/target/product/r8q/dtbo.img"
           df -h
           free -h
 
-      - name: Build hybris-hal userspace & com.android.runtime
+      - name: Phase 2 - Run mer-kernel-check & build hybris-boot + hybris-recovery + updater
         run: |
           cd "$ANDROID_ROOT"
-          export OUT_DIR="$OUT_DIR"
-          export USE_CCACHE=0
-          export ALLOW_MISSING_DEPENDENCIES=true
-          export SKIP_ABI_CHECKS=true
-          export _JAVA_OPTIONS="-Xmx4g"
-          set +u
-          source build/envsetup.sh
-          lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
-          ( while true; do sleep 180; echo "[MON] $(date -u +%H:%M:%S) disk=$(df -h / | awk 'NR==2{print $4"("$5")"}') mem=$(free -h | awk '/Mem:/{print $3"/"$2}') swap=$(free -h | awk '/Swap:/{print $3"/"$2}')"; done ) &
-          MON_PID=$!
-          trap "kill $MON_PID 2>/dev/null || true" EXIT
-          echo "=== Phase 2: Building hybris-hal (-j3) ==="
-          m -j3 hybris-hal
-          echo "=== Disk & memory after hybris-hal ==="
-          df -h
-          free -h
-
-      - name: Verify kernel config with mer-kernel-check & reclaim KERNEL_OBJ
-        run: |
-          cd "$ANDROID_ROOT"
-          KCFG="$OUT_DIR/target/product/r8q/obj/KERNEL_OBJ/.config"
+          KOBJ="$OUT_DIR/target/product/r8q/obj/KERNEL_OBJ"
+          KCFG="$KOBJ/.config"
           ls -la "$KCFG"
           set +e
           perl hybris/mer-kernel-check/mer_verify_kernel_config "$KCFG" | tee /tmp/mer_kernel_check.log
@@ -160,25 +143,84 @@ jobs:
           echo "mer_verify_kernel_config exit code: $RC"
           echo "=== Summary of ERRORs ==="
           grep -E "^ERROR:" /tmp/mer_kernel_check.log || echo "ZERO ERRORS!"
-          echo "=== Reclaiming KERNEL_OBJ build intermediates ==="
-          rm -rf "$OUT_DIR/target/product/r8q/obj/KERNEL_OBJ"
-          df -h
-          if [ "${{ inputs.strict_kernel_check }}" = "true" ] && [ "$RC" -ne 0 ]; then
-            exit "$RC"
-          fi
+          # Save minimal kernel metadata needed by droid-hal-device.inc in Stage 2
+          mkdir -p /tmp/kernel-meta/include/config
+          cp -a "$KCFG" /tmp/kernel-meta/.config
+          cp -a "$KOBJ/include/config/kernel.release" /tmp/kernel-meta/include/config/kernel.release
+          cp -a "$KOBJ/modules.builtin" /tmp/kernel-meta/modules.builtin 2>/dev/null || true
+          cp -a "$KOBJ/modules.order" /tmp/kernel-meta/modules.order 2>/dev/null || true
 
-      - name: Build r8q Android 14 vendor HAL binaries for droid-system-r8q
-        if: ${{ inputs.build_vendor_hals }}
-        run: |
-          cd "$ANDROID_ROOT"
           export OUT_DIR="$OUT_DIR"
+          export USE_CCACHE=0
           export ALLOW_MISSING_DEPENDENCIES=true
           export SKIP_ABI_CHECKS=true
           export _JAVA_OPTIONS="-Xmx4g"
           set +u
           source build/envsetup.sh
           lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
-          # Core native HAL targets needed for Sailfish OS display/touch/audio/bt/wifi/sensors/ril/power/vibra
+          echo "=== Building hybris-boot + hybris-recovery + updater scripts (-j2) ==="
+          nice -n 10 ionice -c 2 -n 7 m -j2 hybris-boot hybris-recovery hybris-updater-script hybris-updater-unpack updater
+          ls -lh "$OUT_DIR/target/product/r8q/hybris-boot.img" "$OUT_DIR/target/product/r8q/hybris-recovery.img" \
+                 "$OUT_DIR/target/product/r8q/hybris-updater-script" "$OUT_DIR/target/product/r8q/hybris-updater-unpack.sh" \
+                 "$OUT_DIR/target/product/r8q/system/bin/updater"
+          df -h
+          free -h
+          if [ "${{ inputs.strict_kernel_check }}" = "true" ] && [ "$RC" -ne 0 ]; then
+            exit "$RC"
+          fi
+
+      - name: Phase 3 - Build core Android 14 bionic, runtime, init, apexd, servicemanager, adbd
+        run: |
+          cd "$ANDROID_ROOT"
+          export OUT_DIR="$OUT_DIR"
+          export USE_CCACHE=0
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export SKIP_ABI_CHECKS=true
+          export _JAVA_OPTIONS="-Xmx4g"
+          set +u
+          source build/envsetup.sh
+          lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
+          echo "=== Building core hybris-hal native userspace (-j2, no Java signers) ==="
+          nice -n 10 ionice -c 2 -n 7 m -j2 \
+            linker libc libc_32 com.android.runtime \
+            init_second_stage init.rc init.environ.rc \
+            ueventd.rc fstab.qcom apexd servicemanager android.system.suspend-service \
+            adbd adb logcat libselinux_stubs e2fsdroid bootctl fec
+          df -h
+          free -h
+
+      - name: Phase 4 - Build graphics/HWC2 compat libs & vendor PRODUCT_COPY_FILES
+        run: |
+          cd "$ANDROID_ROOT"
+          export OUT_DIR="$OUT_DIR"
+          export USE_CCACHE=0
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export SKIP_ABI_CHECKS=true
+          export _JAVA_OPTIONS="-Xmx4g"
+          set +u
+          source build/envsetup.sh
+          lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
+          echo "=== Building EGL/GLES/HWC2/UI compat libs + vendorimage copy files (-j2) ==="
+          nice -n 10 ionice -c 2 -n 7 m -j2 \
+            libEGL libGLESv1_CM libGLESv2 \
+            libEGL_32 libGLESv1_CM_32 libGLESv2_32 \
+            libhwc2_compat_layer libhwc2_compat_layer_32 \
+            libui_compat_layer vendorimage
+          df -h
+          free -h
+
+      - name: Phase 5 - Build r8q Android 14 vendor HAL binaries for droid-system-r8q
+        if: ${{ inputs.build_vendor_hals }}
+        run: |
+          cd "$ANDROID_ROOT"
+          export OUT_DIR="$OUT_DIR"
+          export USE_CCACHE=0
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export SKIP_ABI_CHECKS=true
+          export _JAVA_OPTIONS="-Xmx4g"
+          set +u
+          source build/envsetup.sh
+          lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
           HAL_TARGETS=(
             vendor.qti.hardware.display.allocator-service
             vendor.qti.hardware.display.composer-service
@@ -216,22 +258,23 @@ jobs:
             disable_configstore
             vndservicemanager
             hwservicemanager
-            servicemanager
             init.r8q.rc
-            fstab.qcom
             ueventd.qcom.rc
           )
-          echo "=== Building ${#HAL_TARGETS[@]} native r8q HAL targets (-j3) ==="
-          m -j3 "${HAL_TARGETS[@]}" || {
+          echo "=== Building ${#HAL_TARGETS[@]} native r8q HAL targets (-j2) ==="
+          nice -n 10 ionice -c 2 -n 7 m -j2 "${HAL_TARGETS[@]}" || {
             echo "Batch build hit a missing/optional target; building critical targets individually..."
             for t in "${HAL_TARGETS[@]}"; do
               echo "--- Building $t ---"
-              m -j3 "$t" || echo "WARN: optional target $t failed"
+              nice -n 10 ionice -c 2 -n 7 m -j2 "$t" || echo "WARN: optional target $t failed"
             done
           }
           echo "=== Verify key built outputs ==="
           ls -lh "$OUT_DIR/target/product/r8q/hybris-boot.img" "$OUT_DIR/target/product/r8q/dtbo.img"
           ls -la "$OUT_DIR/target/product/r8q/vendor/bin/hw/" | head -n 40
+          ls -la "$OUT_DIR/target/product/r8q/root/" 2>/dev/null || true
+          df -h
+          free -h
 
       - name: Package Stage 1 hybris-hal + headers + droid-system tarball
         run: |
@@ -258,19 +301,26 @@ jobs:
           # 2. Pack minimal ANDROID_ROOT subset required by Stage 2 (droid-hal-device.inc + extract-headers.sh)
           STG=/tmp/hadk-stage1
           rm -rf "$STG"
-          mkdir -p "$STG/out/target/product/r8q" "$STG/out/target/product/r8q/obj"
-          for item in hybris-boot.img dtbo.img dtb.img kernel hybris-updater-script hybris-updater-unpack.sh root system vendor odm system_ext apex; do
+          mkdir -p "$STG/out/target/product/r8q/obj/KERNEL_OBJ" "$STG/out/target/product/r8q/root"
+          for item in hybris-boot.img hybris-recovery.img dtbo.img dtb.img kernel hybris-updater-script hybris-updater-unpack.sh root system vendor odm system_ext apex; do
             if [ -e "$P/$item" ]; then
               cp -a "$P/$item" "$STG/out/target/product/r8q/"
             fi
           done
+          # Restore minimal kernel metadata (.config, kernel.release, modules.*) for droid-hal-device.inc
+          cp -a /tmp/kernel-meta/. "$STG/out/target/product/r8q/obj/KERNEL_OBJ/"
+          if [ -f "$P/obj/ROOT/hybris-boot_intermediates/boot-initramfs.gz" ]; then
+            mkdir -p "$STG/out/target/product/r8q/obj/ROOT/hybris-boot_intermediates"
+            cp -a "$P/obj/ROOT/hybris-boot_intermediates/boot-initramfs.gz" \
+                  "$STG/out/target/product/r8q/obj/ROOT/hybris-boot_intermediates/"
+          fi
           if [ -d "$P/obj/include" ]; then
             cp -a "$P/obj/include" "$STG/out/target/product/r8q/obj/"
           fi
-          # Copy com.android.runtime bionic libs & linkerconfig into apex/com.android.runtime if not already unpacked there
+          # Stage com.android.runtime bionic libs & linkerconfig if not already unpacked in apex/com.android.runtime
           APEX_RT="$STG/out/target/product/r8q/apex/com.android.runtime"
           if [ ! -f "$APEX_RT/lib64/bionic/libc.so" ]; then
-            echo "Staging bionic libs & linkerconfig into apex/com.android.runtime for droid-hal-device.inc..."
+            echo "Staging bionic libs & linkerconfig into apex/com.android.runtime..."
             mkdir -p "$APEX_RT/lib64/bionic" "$APEX_RT/lib/bionic" "$APEX_RT/bin"
             for lib in libc.so libdl.so libdl_android.so libm.so; do
               for src64 in "$P/system/apex/com.android.runtime/lib64/bionic/$lib" "$P/system/lib64/bootstrap/$lib" "$P/system/lib64/$lib"; do
@@ -285,12 +335,16 @@ jobs:
             done
           fi
           ls -la "$APEX_RT/lib64/bionic" "$APEX_RT/lib/bionic" "$APEX_RT/bin" || true
-          # Reclaim huge out/soong intermediates before compressing release tarballs
-          rm -rf "$OUT_DIR/soong" "$OUT_DIR/host" 2>/dev/null || true
+          echo "=== Root dir contents packaged for Stage 2 ==="
+          ls -la "$STG/out/target/product/r8q/root/" || true
+          # Reclaim huge out/soong, out/host, and KERNEL_OBJ before compressing final tarball
+          rm -rf "$OUT_DIR/soong" "$OUT_DIR/host" "$P/obj/KERNEL_OBJ" 2>/dev/null || true
           df -h
-          # Copy headers & build helper sources needed by droid-hal-device.inc and extract-headers.sh
+
+          # Copy headers, release flags & build helper sources needed by droid-hal-device.inc and extract-headers.sh
           cd "$ANDROID_ROOT"
           for src in \
+            build/release \
             build/make/core/version_defaults.mk \
             build/core/version_defaults.mk \
             device/samsung/r8q \
