@@ -83,7 +83,13 @@ jobs:
           echo "=== Reclaiming ~55+ GB from .repo git objects and unneeded test/CTS dirs ==="
           rm -rf .repo
           find . -maxdepth 5 -name '.git' -type l -delete 2>/dev/null || true
-          rm -rf cts test tools/tradefederation packages/modules/*/tests packages/modules/*/*/tests 2>/dev/null || true
+          # Keep test/app_compat/csuite (provides csuite_test Soong plugin), remove heavy unused test suites
+          rm -rf cts test/vts* test/mts* test/sts* test/cts* test/dcts* \
+            art/test frameworks/base/tests frameworks/base/libs/WindowManager/Shell/tests \
+            tools/tradefederation packages/modules/*/tests packages/modules/*/*/tests \
+            external/deqp external/deqp-deps 2>/dev/null || true
+          echo "=== Top directories in ANDROID_ROOT ==="
+          du -sh * 2>/dev/null | sort -rh | head -n 15
           echo "=== Disk AFTER reclaiming .repo ==="
           df -h
 
