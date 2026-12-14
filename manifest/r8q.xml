@@ -32,7 +32,6 @@
   <remove-project name="platform/external/arm-neon-tests" optional="true" />
   <remove-project name="platform/external/autotest" optional="true" />
   <remove-project name="platform/test/vts" optional="true" />
-  <remove-project name="platform/test/vts-testcase/hal" optional="true" />
   <remove-project name="platform/test/vts-testcase/hal-trace" optional="true" />
   <remove-project name="platform/test/vts-testcase/kernel" optional="true" />
   <remove-project name="platform/test/vts-testcase/nbu" optional="true" />

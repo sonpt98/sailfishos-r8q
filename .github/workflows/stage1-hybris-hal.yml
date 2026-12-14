@@ -178,10 +178,10 @@ jobs:
           set +u
           source build/envsetup.sh
           lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
-          echo "=== Building hybris-boot + hybris-recovery + updater scripts (-j2) ==="
+          echo "=== Building hybris-boot + hybris-recovery + updater scripts (-j3) ==="
           renice -n 10 -p $$ >/dev/null 2>&1 || true
           ionice -c 2 -n 7 -p $$ >/dev/null 2>&1 || true
-          m -j2 hybris-boot hybris-recovery hybris-updater-script hybris-updater-unpack updater
+          m -j3 hybris-boot hybris-recovery hybris-updater-script hybris-updater-unpack updater
           ls -lh "$OUT_DIR/target/product/r8q/hybris-boot.img" "$OUT_DIR/target/product/r8q/hybris-recovery.img" \
                  "$OUT_DIR/target/product/r8q/hybris-updater-script" "$OUT_DIR/target/product/r8q/hybris-updater-unpack.sh" \
                  "$OUT_DIR/target/product/r8q/system/bin/updater"
@@ -202,10 +202,10 @@ jobs:
           set +u
           source build/envsetup.sh
           lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
-          echo "=== Building core hybris-hal native userspace (-j2, no Java signers) ==="
+          echo "=== Building core hybris-hal native userspace (-j3, no Java signers) ==="
           renice -n 10 -p $$ >/dev/null 2>&1 || true
           ionice -c 2 -n 7 -p $$ >/dev/null 2>&1 || true
-          m -j2 \
+          m -j3 \
             linker libc libc_32 com.android.runtime \
             init_second_stage init.rc init.environ.rc \
             ueventd.rc fstab.qcom apexd servicemanager android.system.suspend-service \
@@ -224,10 +224,10 @@ jobs:
           set +u
           source build/envsetup.sh
           lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
-          echo "=== Building EGL/GLES/HWC2/UI compat libs + vendorimage copy files (-j2) ==="
+          echo "=== Building EGL/GLES/HWC2/UI compat libs + vendorimage copy files (-j3) ==="
           renice -n 10 -p $$ >/dev/null 2>&1 || true
           ionice -c 2 -n 7 -p $$ >/dev/null 2>&1 || true
-          m -j2 \
+          m -j3 \
             libEGL libGLESv1_CM libGLESv2 \
             libEGL_32 libGLESv1_CM_32 libGLESv2_32 \
             libhwc2_compat_layer libhwc2_compat_layer_32 \
@@ -287,14 +287,14 @@ jobs:
             init.r8q.rc
             ueventd.qcom.rc
           )
-          echo "=== Building ${#HAL_TARGETS[@]} native r8q HAL targets (-j2) ==="
+          echo "=== Building ${#HAL_TARGETS[@]} native r8q HAL targets (-j3) ==="
           renice -n 10 -p $$ >/dev/null 2>&1 || true
           ionice -c 2 -n 7 -p $$ >/dev/null 2>&1 || true
-          m -j2 "${HAL_TARGETS[@]}" || {
+          m -j3 "${HAL_TARGETS[@]}" || {
             echo "Batch build hit a missing/optional target; building critical targets individually..."
             for t in "${HAL_TARGETS[@]}"; do
               echo "--- Building $t ---"
-              m -j2 "$t" || echo "WARN: optional target $t failed"
+              m -j3 "$t" || echo "WARN: optional target $t failed"
             done
           }
           echo "=== Verify key built outputs ==="
