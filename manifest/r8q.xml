@@ -16,7 +16,6 @@
   <remove-project name="platform/prebuilts/abi-dumps/ndk" optional="true" />
   <remove-project name="platform/prebuilts/abi-dumps/platform" optional="true" />
   <remove-project name="platform/prebuilts/abi-dumps/vndk" optional="true" />
-  <remove-project name="platform/prebuilts/vndk/v29" optional="true" />
   <remove-project name="platform/prebuilts/vndk/v30" optional="true" />
   <remove-project name="platform/prebuilts/vndk/v31" optional="true" />
   <remove-project name="platform/prebuilts/vndk/v32" optional="true" />

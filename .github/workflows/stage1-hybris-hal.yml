@@ -118,7 +118,7 @@ jobs:
           set +u
           source build/envsetup.sh
           lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
-          ( while true; do sleep 180; echo "[MON] $(date -u +%H:%M:%S) disk=$(df -h / | awk 'NR==2{print $4\" free (\"$5\")\"}') mem=$(free -h | awk '/Mem:/{print $3\"/\"$2}') swap=$(free -h | awk '/Swap:/{print $3\"/\"$2}')"; done ) &
+          ( while true; do sleep 180; echo "[MON] $(date -u +%H:%M:%S) disk=$(df -h / | awk 'NR==2{print $4"("$5")"}') mem=$(free -h | awk '/Mem:/{print $3"/"$2}') swap=$(free -h | awk '/Swap:/{print $3"/"$2}')"; done ) &
           MON_PID=$!
           trap "kill $MON_PID 2>/dev/null || true" EXIT
           echo "=== Phase 1: Building bootimage + dtboimage + hybris-boot + hybris-recovery (-j3) ==="
@@ -139,7 +139,7 @@ jobs:
           set +u
           source build/envsetup.sh
           lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
-          ( while true; do sleep 180; echo "[MON] $(date -u +%H:%M:%S) disk=$(df -h / | awk 'NR==2{print $4\" free (\"$5\")\"}') mem=$(free -h | awk '/Mem:/{print $3\"/\"$2}') swap=$(free -h | awk '/Swap:/{print $3\"/\"$2}')"; done ) &
+          ( while true; do sleep 180; echo "[MON] $(date -u +%H:%M:%S) disk=$(df -h / | awk 'NR==2{print $4"("$5")"}') mem=$(free -h | awk '/Mem:/{print $3"/"$2}') swap=$(free -h | awk '/Swap:/{print $3"/"$2}')"; done ) &
           MON_PID=$!
           trap "kill $MON_PID 2>/dev/null || true" EXIT
           echo "=== Phase 2: Building hybris-hal (-j3) ==="
