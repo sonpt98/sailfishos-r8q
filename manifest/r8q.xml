@@ -9,6 +9,48 @@
   <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_arm64" optional="true" />
   <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_x86" optional="true" />
   <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_x86_64" optional="true" />
+  <remove-project name="device/google/cuttlefish" optional="true" />
+  <remove-project name="device/google/cuttlefish_prebuilts" optional="true" />
+  <remove-project name="device/google/cuttlefish_vmm" optional="true" />
+  <remove-project name="device/google/vrservices" optional="true" />
+  <remove-project name="platform/prebuilts/abi-dumps/ndk" optional="true" />
+  <remove-project name="platform/prebuilts/abi-dumps/platform" optional="true" />
+  <remove-project name="platform/prebuilts/abi-dumps/vndk" optional="true" />
+  <remove-project name="platform/prebuilts/vndk/v29" optional="true" />
+  <remove-project name="platform/prebuilts/vndk/v30" optional="true" />
+  <remove-project name="platform/prebuilts/vndk/v31" optional="true" />
+  <remove-project name="platform/prebuilts/vndk/v32" optional="true" />
+  <remove-project name="platform/prebuilts/vndk/v33" optional="true" />
+  <remove-project name="platform/prebuilts/gcc/linux-x86/host/x86_64-w64-mingw32-4.8" optional="true" />
+  <remove-project name="platform/prebuilts/asuite" optional="true" />
+  <remove-project name="platform/prebuilts/bundletool" optional="true" />
+  <remove-project name="platform/prebuilts/maven_repo/bumptech" optional="true" />
+  <remove-project name="platform/prebuilts/remoteexecution-client" optional="true" />
+  <remove-project name="platform/external/deqp" optional="true" />
+  <remove-project name="platform/external/deqp-deps" optional="true" />
+  <remove-project name="platform/external/noto-fonts" optional="true" />
+  <remove-project name="platform/external/chromium-trace" optional="true" />
+  <remove-project name="platform/external/arm-neon-tests" optional="true" />
+  <remove-project name="platform/external/autotest" optional="true" />
+  <remove-project name="platform/test/vts" optional="true" />
+  <remove-project name="platform/test/vts-testcase/hal" optional="true" />
+  <remove-project name="platform/test/vts-testcase/hal-trace" optional="true" />
+  <remove-project name="platform/test/vts-testcase/kernel" optional="true" />
+  <remove-project name="platform/test/vts-testcase/nbu" optional="true" />
+  <remove-project name="platform/test/vts-testcase/performance" optional="true" />
+  <remove-project name="platform/test/vts-testcase/security" optional="true" />
+  <remove-project name="platform/test/vts-testcase/vndk" optional="true" />
+  <remove-project name="platform/test/mts" optional="true" />
+  <remove-project name="platform/test/dcts" optional="true" />
+  <remove-project name="platform/test/sts" optional="true" />
+  <remove-project name="platform/test/suite_harness" optional="true" />
+  <remove-project name="platform/test/catbox" optional="true" />
+  <remove-project name="platform/tools/tradefederation" optional="true" />
+  <remove-project name="platform/tools/tradefederation/contrib" optional="true" />
+  <remove-project name="platform/tools/tradefederation/prebuilts" optional="true" />
+  <remove-project name="platform/tools/deviceinfra/prebuilts" optional="true" />
+  <remove-project name="platform/tools/content_addressed_storage/prebuilts" optional="true" />
+  <remove-project name="platform/tools/rr_prebuilt" optional="true" />
 
   <!-- Samsung Galaxy S20 FE Snapdragon (r8q / SM-G780G) LineageOS 21 trees -->
   <project path="device/samsung/r8q"

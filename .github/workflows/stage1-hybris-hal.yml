@@ -26,28 +26,19 @@ jobs:
         with:
           path: port-repo
 
-      - name: Maximize disk space & configure dual-mount workspace
+      - name: Maximize disk space & configure workspace
         run: |
           echo "=== Disk BEFORE cleanup ==="
           df -h
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /opt/az /usr/local/.ghcup /usr/share/swift /usr/share/miniconda /usr/local/share/boost /usr/local/share/chromium /usr/local/share/powershell /usr/local/julia* /usr/share/gradle* /usr/share/maven* /usr/lib/jvm/temurin* /usr/local/lib/node_modules /var/lib/snapd /usr/local/bin/aliyun /usr/local/bin/azcopy /usr/local/bin/bicep /usr/local/bin/cmake-gui /usr/local/bin/cpack /usr/local/bin/ctest /usr/local/bin/helm /usr/local/bin/hub /usr/local/bin/kubectl /usr/local/bin/minikube /usr/local/bin/packer /usr/local/bin/pulumi* /usr/local/bin/terraform 2>/dev/null || true
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /opt/az /opt/pipx /usr/local/.ghcup /usr/share/swift /usr/share/miniconda /usr/local/share/boost /usr/local/share/chromium /usr/local/share/powershell /usr/local/share/vcpkg /usr/local/julia* /usr/share/gradle* /usr/share/maven* /usr/lib/jvm/temurin* /usr/local/lib/node_modules /var/lib/snapd /home/linuxbrew /usr/share/mysql* /usr/share/postgresql* /usr/share/codeql /usr/local/bin/aliyun /usr/local/bin/azcopy /usr/local/bin/bicep /usr/local/bin/cmake-gui /usr/local/bin/cpack /usr/local/bin/ctest /usr/local/bin/helm /usr/local/bin/hub /usr/local/bin/kubectl /usr/local/bin/minikube /usr/local/bin/packer /usr/local/bin/pulumi* /usr/local/bin/terraform 2>/dev/null || true
           sudo docker image prune -af 2>/dev/null || true
           sudo swapoff -a 2>/dev/null || true
           sudo rm -f /mnt/swapfile 2>/dev/null || true
           sudo apt-get clean
           echo "=== Disk AFTER cleanup ==="
           df -h
-          # Choose largest mount for source and other mount for out/
-          MNT_AVAIL=$(df -BG --output=avail /mnt 2>/dev/null | tail -1 | tr -dc '0-9' || echo 0)
-          ROOT_AVAIL=$(df -BG --output=avail / | tail -1 | tr -dc '0-9' || echo 0)
-          echo "MNT_AVAIL=${MNT_AVAIL}G ROOT_AVAIL=${ROOT_AVAIL}G"
-          if [ "${MNT_AVAIL:-0}" -ge 45 ]; then
-            ANDROID_ROOT=/mnt/hadk
-            OUT_DIR=/home/runner/android_out
-          else
-            ANDROID_ROOT=/home/runner/hadk
-            OUT_DIR=/home/runner/hadk/out
-          fi
+          ANDROID_ROOT=/home/runner/hadk
+          OUT_DIR=/home/runner/hadk/out
           sudo mkdir -p "$ANDROID_ROOT" "$OUT_DIR"
           sudo chown -R "$(id -u):$(id -g)" "$ANDROID_ROOT" "$OUT_DIR"
           echo "ANDROID_ROOT=$ANDROID_ROOT" >> "$GITHUB_ENV"
@@ -90,7 +81,13 @@ jobs:
             external/deqp external/deqp-deps 2>/dev/null || true
           echo "=== Top directories in ANDROID_ROOT ==="
           du -sh * 2>/dev/null | sort -rh | head -n 15
-          echo "=== Disk AFTER reclaiming .repo ==="
+          echo "=== Re-enabling 8 GB swapfile to prevent OOM during Soong/lld links ==="
+          sudo fallocate -l 8G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          free -h
+          echo "=== Disk AFTER reclaiming .repo + 8G swap ==="
           df -h
 
       - name: Apply hybris-21.0 patches, Sailfish kernel config, and r8q mountpoints
@@ -113,23 +110,48 @@ jobs:
           echo "=== Verify kernel config fragment ==="
           tail -n 10 device/samsung/r8q/BoardConfig.mk
 
-      - name: Configure lunch and build hybris-hal + hybris-boot + dtboimage
+      - name: Build SM8250 kernel, dtboimage, hybris-boot & hybris-recovery
         run: |
           cd "$ANDROID_ROOT"
           export OUT_DIR="$OUT_DIR"
           export USE_CCACHE=0
           export ALLOW_MISSING_DEPENDENCIES=true
-          # Disable Soong sandbox/memory bloat on 16 GB CI runner
-          export _JAVA_OPTIONS="-Xmx6g"
+          export SKIP_ABI_CHECKS=true
+          export _JAVA_OPTIONS="-Xmx4g"
           set +u
           source build/envsetup.sh
           lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
-          echo "=== Building hybris-hal + hybris-boot + dtboimage + com.android.runtime ==="
-          m -j"$(nproc)" hybris-hal hybris-boot dtboimage com.android.runtime
-          echo "=== Disk after hybris-hal ==="
+          ( while true; do sleep 180; echo "[MON] $(date -u +%H:%M:%S) disk=$(df -h / | awk 'NR==2{print $4\" free (\"$5\")\"}') mem=$(free -h | awk '/Mem:/{print $3\"/\"$2}') swap=$(free -h | awk '/Swap:/{print $3\"/\"$2}')"; done ) &
+          MON_PID=$!
+          trap "kill $MON_PID 2>/dev/null || true" EXIT
+          echo "=== Phase 1: Building bootimage + dtboimage + hybris-boot + hybris-recovery (-j3) ==="
+          m -j3 bootimage dtboimage hybris-boot hybris-recovery
+          echo "=== Phase 1 outputs ==="
+          ls -lh "$OUT_DIR/target/product/r8q/hybris-boot.img" "$OUT_DIR/target/product/r8q/dtbo.img" "$OUT_DIR/target/product/r8q/dtb.img" "$OUT_DIR/target/product/r8q/kernel" || true
           df -h
+          free -h
 
-      - name: Verify kernel config with mer-kernel-check
+      - name: Build hybris-hal userspace & com.android.runtime
+        run: |
+          cd "$ANDROID_ROOT"
+          export OUT_DIR="$OUT_DIR"
+          export USE_CCACHE=0
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export SKIP_ABI_CHECKS=true
+          export _JAVA_OPTIONS="-Xmx4g"
+          set +u
+          source build/envsetup.sh
+          lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
+          ( while true; do sleep 180; echo "[MON] $(date -u +%H:%M:%S) disk=$(df -h / | awk 'NR==2{print $4\" free (\"$5\")\"}') mem=$(free -h | awk '/Mem:/{print $3\"/\"$2}') swap=$(free -h | awk '/Swap:/{print $3\"/\"$2}')"; done ) &
+          MON_PID=$!
+          trap "kill $MON_PID 2>/dev/null || true" EXIT
+          echo "=== Phase 2: Building hybris-hal (-j3) ==="
+          m -j3 hybris-hal
+          echo "=== Disk & memory after hybris-hal ==="
+          df -h
+          free -h
+
+      - name: Verify kernel config with mer-kernel-check & reclaim KERNEL_OBJ
         run: |
           cd "$ANDROID_ROOT"
           KCFG="$OUT_DIR/target/product/r8q/obj/KERNEL_OBJ/.config"
@@ -141,6 +163,9 @@ jobs:
           echo "mer_verify_kernel_config exit code: $RC"
           echo "=== Summary of ERRORs ==="
           grep -E "^ERROR:" /tmp/mer_kernel_check.log || echo "ZERO ERRORS!"
+          echo "=== Reclaiming KERNEL_OBJ build intermediates ==="
+          rm -rf "$OUT_DIR/target/product/r8q/obj/KERNEL_OBJ"
+          df -h
           if [ "${{ inputs.strict_kernel_check }}" = "true" ] && [ "$RC" -ne 0 ]; then
             exit "$RC"
           fi
@@ -151,7 +176,8 @@ jobs:
           cd "$ANDROID_ROOT"
           export OUT_DIR="$OUT_DIR"
           export ALLOW_MISSING_DEPENDENCIES=true
-          export _JAVA_OPTIONS="-Xmx6g"
+          export SKIP_ABI_CHECKS=true
+          export _JAVA_OPTIONS="-Xmx4g"
           set +u
           source build/envsetup.sh
           lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
@@ -198,12 +224,12 @@ jobs:
             fstab.qcom
             ueventd.qcom.rc
           )
-          echo "=== Building ${#HAL_TARGETS[@]} native r8q HAL targets ==="
-          m -j"$(nproc)" "${HAL_TARGETS[@]}" || {
+          echo "=== Building ${#HAL_TARGETS[@]} native r8q HAL targets (-j3) ==="
+          m -j3 "${HAL_TARGETS[@]}" || {
             echo "Batch build hit a missing/optional target; building critical targets individually..."
             for t in "${HAL_TARGETS[@]}"; do
               echo "--- Building $t ---"
-              m -j"$(nproc)" "$t" || echo "WARN: optional target $t failed"
+              m -j3 "$t" || echo "WARN: optional target $t failed"
             done
           }
           echo "=== Verify key built outputs ==="
@@ -244,11 +270,27 @@ jobs:
           if [ -d "$P/obj/include" ]; then
             cp -a "$P/obj/include" "$STG/out/target/product/r8q/obj/"
           fi
-          # Copy com.android.runtime bionic libs if in intermediates
-          if [ -d "$OUT_DIR/soong/.intermediates/art/build" ]; then
-            mkdir -p "$STG/out/soong/.intermediates/art"
-            cp -a "$OUT_DIR/soong/.intermediates/art/build" "$STG/out/soong/.intermediates/art/" 2>/dev/null || true
+          # Copy com.android.runtime bionic libs & linkerconfig into apex/com.android.runtime if not already unpacked there
+          APEX_RT="$STG/out/target/product/r8q/apex/com.android.runtime"
+          if [ ! -f "$APEX_RT/lib64/bionic/libc.so" ]; then
+            echo "Staging bionic libs & linkerconfig into apex/com.android.runtime for droid-hal-device.inc..."
+            mkdir -p "$APEX_RT/lib64/bionic" "$APEX_RT/lib/bionic" "$APEX_RT/bin"
+            for lib in libc.so libdl.so libdl_android.so libm.so; do
+              for src64 in "$P/system/apex/com.android.runtime/lib64/bionic/$lib" "$P/system/lib64/bootstrap/$lib" "$P/system/lib64/$lib"; do
+                if [ -f "$src64" ]; then cp -a "$src64" "$APEX_RT/lib64/bionic/$lib"; break; fi
+              done
+              for src32 in "$P/system/apex/com.android.runtime/lib/bionic/$lib" "$P/system/lib/bootstrap/$lib" "$P/system/lib/$lib"; do
+                if [ -f "$src32" ]; then cp -a "$src32" "$APEX_RT/lib/bionic/$lib"; break; fi
+              done
+            done
+            for lc in "$P/system/apex/com.android.runtime/bin/linkerconfig" "$P/system/bin/bootstrap/linkerconfig" "$P/system/bin/linkerconfig"; do
+              if [ -f "$lc" ]; then cp -a "$lc" "$APEX_RT/bin/linkerconfig"; break; fi
+            done
           fi
+          ls -la "$APEX_RT/lib64/bionic" "$APEX_RT/lib/bionic" "$APEX_RT/bin" || true
+          # Reclaim huge out/soong intermediates before compressing release tarballs
+          rm -rf "$OUT_DIR/soong" "$OUT_DIR/host" 2>/dev/null || true
+          df -h
           # Copy headers & build helper sources needed by droid-hal-device.inc and extract-headers.sh
           cd "$ANDROID_ROOT"
           for src in \
