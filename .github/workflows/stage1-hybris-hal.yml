@@ -83,13 +83,21 @@ jobs:
           rm -rf prebuilts/vndk/v29 2>/dev/null || true
           echo "=== Top directories in ANDROID_ROOT ==="
           du -sh * 2>/dev/null | sort -rh | head -n 15
-          echo "=== Enabling 8 GB swapfile to prevent OOM ==="
-          sudo fallocate -l 8G /swapfile
+          echo "=== Enabling zram (priority 100) + 12 GB swapfile (priority 10) ==="
+          if sudo modprobe zram 2>/dev/null && [ -e /sys/block/zram0/disksize ]; then
+            echo zstd | sudo tee /sys/block/zram0/comp_algorithm >/dev/null 2>&1 || echo lz4 | sudo tee /sys/block/zram0/comp_algorithm >/dev/null 2>&1 || true
+            echo 8G | sudo tee /sys/block/zram0/disksize >/dev/null
+            sudo mkswap /dev/zram0
+            sudo swapon -p 100 /dev/zram0
+          fi
+          sudo fallocate -l 12G /swapfile
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
-          sudo swapon /swapfile
+          sudo swapon -p 10 /swapfile
+          sudo sysctl -w vm.swappiness=60 >/dev/null 2>&1 || true
+          swapon --show
           free -h
-          echo "=== Disk AFTER cleanup + 8G swap ==="
+          echo "=== Disk AFTER cleanup + swap ==="
           df -h
 
       - name: Apply hybris-21.0 patches, Sailfish kernel config, and r8q mountpoints
@@ -99,6 +107,8 @@ jobs:
           bash hybris-patches/apply-patches.sh
           echo "=== 1b. Guard nil dep in build/soong/java/ravenwood.go ==="
           python3 "$GITHUB_WORKSPACE/port-repo/patches/patch_soong_ravenwood.py" build/soong/java/ravenwood.go
+          echo "=== 1c. Cap soong_build Go heap at 12 GiB (env -i strips GOMEMLIMIT) ==="
+          python3 "$GITHUB_WORKSPACE/port-repo/patches/patch_soong_memlimit.py" build/soong/cmd/soong_build/main.go
           echo "=== 2. Patch hybris-boot/fixup-mountpoints for r8q ==="
           python3 "$GITHUB_WORKSPACE/port-repo/patches/patch_fixup_mountpoints.py" hybris/hybris-boot/fixup-mountpoints
           echo "=== 3. Add r8q_sailfish.config to kernel & BoardConfig.mk ==="
@@ -124,6 +134,9 @@ jobs:
           source build/envsetup.sh
           lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
           echo "=== Building SM8250 kernel + dtbimage + dtboimage (-j2, nice) ==="
+          ( while true; do sleep 60; top_proc=$(ps -eo comm,rss --sort=-rss | awk 'NR==2{printf "%s:%.1fG",$1,$2/1048576}'); echo "[MON] $(date -u +%H:%M:%S) disk=$(df -h / | awk 'NR==2{print $4"("$5")"}') mem=$(free -h | awk '/Mem:/{print $3"/"$2}') swap=$(free -h | awk '/Swap:/{print $3"/"$2}') top=${top_proc}"; done ) &
+          MON_PID=$!
+          trap "kill $MON_PID 2>/dev/null || true" EXIT
           renice -n 10 -p $$ >/dev/null 2>&1 || true
           ionice -c 2 -n 7 -p $$ >/dev/null 2>&1 || true
           m -j2 kernel dtbimage dtboimage
