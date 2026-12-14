@@ -90,6 +90,8 @@ jobs:
           cd "$ANDROID_ROOT"
           echo "=== 1. Apply mer-hybris hybris-patches ==="
           bash hybris-patches/apply-patches.sh
+          echo "=== 1b. Guard nil dep in build/soong/java/ravenwood.go under ALLOW_MISSING_DEPENDENCIES ==="
+          python3 "$GITHUB_WORKSPACE/port-repo/patches/patch_soong_ravenwood.py" build/soong/java/ravenwood.go
           echo "=== 2. Patch hybris-boot/fixup-mountpoints for r8q ==="
           python3 "$GITHUB_WORKSPACE/port-repo/patches/patch_fixup_mountpoints.py" hybris/hybris-boot/fixup-mountpoints
           echo "=== 3. Add r8q_sailfish.config to kernel & BoardConfig.mk ==="
