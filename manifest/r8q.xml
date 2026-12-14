@@ -43,11 +43,7 @@
   <remove-project name="platform/test/mts" optional="true" />
   <remove-project name="platform/test/dcts" optional="true" />
   <remove-project name="platform/test/sts" optional="true" />
-  <remove-project name="platform/test/suite_harness" optional="true" />
   <remove-project name="platform/test/catbox" optional="true" />
-  <remove-project name="platform/tools/tradefederation" optional="true" />
-  <remove-project name="platform/tools/tradefederation/contrib" optional="true" />
-  <remove-project name="platform/tools/tradefederation/prebuilts" optional="true" />
   <remove-project name="platform/tools/deviceinfra/prebuilts" optional="true" />
   <remove-project name="platform/tools/content_addressed_storage/prebuilts" optional="true" />
   <remove-project name="platform/tools/rr_prebuilt" optional="true" />
