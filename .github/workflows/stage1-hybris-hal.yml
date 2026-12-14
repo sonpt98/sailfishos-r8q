@@ -114,6 +114,12 @@ jobs:
             build/make/core/main.mk \
             build/make/core/definitions.mk \
             build/make/core/tasks/tools/compatibility.mk
+          echo "=== 1e. Align external/libhybris compat/hwc2 composer3 NDK version to Android 14 tree ==="
+          COMP3_VER=$(grep -oE 'android\.hardware\.graphics\.composer3-V[0-9]+-ndk' hardware/interfaces/graphics/composer/Android.bp | head -1 || true)
+          if [ -n "$COMP3_VER" ] && [ -f external/libhybris/compat/hwc2/Android.mk ]; then
+            echo "Setting libhwc2_compat_layer composer3 dep to $COMP3_VER"
+            sed -i "s/android\.hardware\.graphics\.composer3-V[0-9]\+-ndk/${COMP3_VER}/g" external/libhybris/compat/hwc2/Android.mk
+          fi
           echo "=== 2. Patch hybris-boot/fixup-mountpoints for r8q ==="
           python3 "$GITHUB_WORKSPACE/port-repo/patches/patch_fixup_mountpoints.py" hybris/hybris-boot/fixup-mountpoints
           echo "=== 3. Add r8q_sailfish.config to kernel & BoardConfig.mk ==="

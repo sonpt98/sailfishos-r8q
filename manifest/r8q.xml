@@ -46,6 +46,13 @@
   <remove-project name="platform/tools/content_addressed_storage/prebuilts" optional="true" />
   <remove-project name="platform/tools/rr_prebuilt" optional="true" />
 
+  <!-- libhybris Android compat layers (libhwc2_compat_layer, libui_compat_layer) -->
+  <project path="external/libhybris"
+           name="sailfishos-mirror/libhybris"
+           remote="github"
+           revision="master"
+           clone-depth="1" />
+
   <!-- Samsung Galaxy S20 FE Snapdragon (r8q / SM-G780G) LineageOS 21 trees -->
   <project path="device/samsung/r8q"
            name="LineageOS/android_device_samsung_r8q"
