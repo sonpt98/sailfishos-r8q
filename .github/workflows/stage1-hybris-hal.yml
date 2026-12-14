@@ -1,0 +1,288 @@
+name: Stage 1 - Build hybris-21.0 HAL & Kernel (r8q)
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_vendor_hals:
+        description: "Build full r8q vendor HAL binaries for droid-system-r8q"
+        type: boolean
+        default: true
+      strict_kernel_check:
+        description: "Fail build if mer-kernel-check reports ERRORs"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-hybris-hal:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout sailfishos-r8q repo
+        uses: actions/checkout@v4
+        with:
+          path: port-repo
+
+      - name: Maximize disk space & configure dual-mount workspace
+        run: |
+          echo "=== Disk BEFORE cleanup ==="
+          df -h
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/.ghcup /usr/share/swift /usr/local/share/boost /usr/local/share/chromium /usr/local/bin/aliyun /usr/local/bin/azcopy /usr/local/bin/bicep /usr/local/bin/cmake-gui /usr/local/bin/cpack /usr/local/bin/ctest /usr/local/bin/helm /usr/local/bin/hub /usr/local/bin/kubectl /usr/local/bin/minikube /usr/local/bin/packer /usr/local/bin/pulumi* /usr/local/bin/terraform 2>/dev/null || true
+          sudo docker image prune -af 2>/dev/null || true
+          sudo swapoff -a 2>/dev/null || true
+          sudo rm -f /mnt/swapfile 2>/dev/null || true
+          sudo apt-get clean
+          echo "=== Disk AFTER cleanup ==="
+          df -h
+          # Choose largest mount for source and other mount for out/
+          MNT_AVAIL=$(df -BG --output=avail /mnt 2>/dev/null | tail -1 | tr -dc '0-9' || echo 0)
+          ROOT_AVAIL=$(df -BG --output=avail / | tail -1 | tr -dc '0-9' || echo 0)
+          echo "MNT_AVAIL=${MNT_AVAIL}G ROOT_AVAIL=${ROOT_AVAIL}G"
+          if [ "${MNT_AVAIL:-0}" -ge 45 ]; then
+            ANDROID_ROOT=/mnt/hadk
+            OUT_DIR=/home/runner/android_out
+          else
+            ANDROID_ROOT=/home/runner/hadk
+            OUT_DIR=/home/runner/hadk/out
+          fi
+          sudo mkdir -p "$ANDROID_ROOT" "$OUT_DIR"
+          sudo chown -R "$(id -u):$(id -g)" "$ANDROID_ROOT" "$OUT_DIR"
+          echo "ANDROID_ROOT=$ANDROID_ROOT" >> "$GITHUB_ENV"
+          echo "OUT_DIR=$OUT_DIR" >> "$GITHUB_ENV"
+
+      - name: Install Android 14 / hybris-21.0 build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache cpio curl flex g++-multilib gcc-multilib \
+            git git-lfs gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev \
+            lib32z1-dev libelf-dev liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev \
+            libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools \
+            xsltproc zip zlib1g-dev zstd python3 python-is-python3 perl unzip
+          sudo curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+          sudo chmod a+x /usr/local/bin/repo
+          git config --global user.name "Sailfish r8q CI"
+          git config --global user.email "ci@sailfishos-r8q.local"
+          git config --global color.ui false
+          git lfs install --skip-repo
+
+      - name: Sync mer-hybris hybris-21.0 + LineageOS 21 r8q trees (shallow)
+        run: |
+          cd "$ANDROID_ROOT"
+          repo init -u https://github.com/mer-hybris/android.git -b hybris-21.0 \
+            --depth=1 --no-clone-bundle --git-lfs \
+            -g default,-darwin,-cts,-mips,-notdefault
+          mkdir -p .repo/local_manifests
+          cp "$GITHUB_WORKSPACE/port-repo/manifest/r8q.xml" .repo/local_manifests/r8q.xml
+          repo sync -c --no-clone-bundle --no-tags --optimized-fetch --prune --force-sync -j8
+          # Free .repo object overhead we don't need after checkout
+          echo "=== Disk after repo sync ==="
+          df -h
+
+      - name: Apply hybris-21.0 patches, Sailfish kernel config, and r8q mountpoints
+        run: |
+          cd "$ANDROID_ROOT"
+          echo "=== 1. Apply mer-hybris hybris-patches ==="
+          bash hybris-patches/apply-patches.sh
+          echo "=== 2. Patch hybris-boot/fixup-mountpoints for r8q ==="
+          python3 "$GITHUB_WORKSPACE/port-repo/patches/patch_fixup_mountpoints.py" hybris/hybris-boot/fixup-mountpoints
+          echo "=== 3. Add r8q_sailfish.config to kernel & BoardConfig.mk ==="
+          cp "$GITHUB_WORKSPACE/port-repo/kernel/r8q_sailfish.config" \
+             kernel/samsung/sm8250/arch/arm64/configs/vendor/samsung/r8q_sailfish.config
+          if ! grep -q "r8q_sailfish.config" device/samsung/r8q/BoardConfig.mk; then
+            printf '\n# Sailfish OS 5.0 HADK kernel config fragment\nTARGET_KERNEL_CONFIG += vendor/samsung/r8q_sailfish.config\n' \
+              >> device/samsung/r8q/BoardConfig.mk
+          fi
+          # Allow hybris-boot.img to find fstab.qcom cleanly in device/samsung/sm8250-common
+          echo "=== Verify fstab discovery ==="
+          find device/samsung -name '*fstab*'
+          echo "=== Verify kernel config fragment ==="
+          tail -n 10 device/samsung/r8q/BoardConfig.mk
+
+      - name: Configure lunch and build hybris-hal + hybris-boot + dtboimage
+        run: |
+          cd "$ANDROID_ROOT"
+          export OUT_DIR="$OUT_DIR"
+          export USE_CCACHE=0
+          # Disable Soong sandbox/memory bloat on 16 GB CI runner
+          export _JAVA_OPTIONS="-Xmx6g"
+          set +u
+          source build/envsetup.sh
+          lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
+          rm -f .repo/local_manifests/roomservice.xml
+          echo "=== Building hybris-hal + hybris-boot + dtboimage + com.android.runtime ==="
+          m -j"$(nproc)" hybris-hal hybris-boot dtboimage com.android.runtime
+          echo "=== Disk after hybris-hal ==="
+          df -h
+
+      - name: Verify kernel config with mer-kernel-check
+        run: |
+          cd "$ANDROID_ROOT"
+          KCFG="$OUT_DIR/target/product/r8q/obj/KERNEL_OBJ/.config"
+          ls -la "$KCFG"
+          set +e
+          perl hybris/mer-kernel-check/mer_verify_kernel_config "$KCFG" | tee /tmp/mer_kernel_check.log
+          RC=${PIPESTATUS[0]}
+          set -e
+          echo "mer_verify_kernel_config exit code: $RC"
+          echo "=== Summary of ERRORs ==="
+          grep -E "^ERROR:" /tmp/mer_kernel_check.log || echo "ZERO ERRORS!"
+          if [ "${{ inputs.strict_kernel_check }}" = "true" ] && [ "$RC" -ne 0 ]; then
+            exit "$RC"
+          fi
+
+      - name: Build r8q Android 14 vendor HAL binaries for droid-system-r8q
+        if: ${{ inputs.build_vendor_hals }}
+        run: |
+          cd "$ANDROID_ROOT"
+          export OUT_DIR="$OUT_DIR"
+          export _JAVA_OPTIONS="-Xmx6g"
+          set +u
+          source build/envsetup.sh
+          lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
+          # Core native HAL targets needed for Sailfish OS display/touch/audio/bt/wifi/sensors/ril/power/vibra
+          HAL_TARGETS=(
+            vendor.qti.hardware.display.allocator-service
+            vendor.qti.hardware.display.composer-service
+            android.hardware.graphics.mapper@4.0-impl-qti-display
+            android.hardware.graphics.mapper@3.0-impl-qti-display
+            gralloc.kona
+            vendor.qti.hardware.memtrack-service
+            android.hardware.audio.service
+            android.hardware.audio@7.0-impl.samsung-sm8250
+            android.hardware.audio.effect@7.0-impl
+            audio.r_submix.default
+            audio.usbv2.default
+            android.hardware.bluetooth.audio-impl
+            audio.bluetooth.default
+            android.hardware.sensors-service.samsung-multihal
+            sensors.r8q
+            android.hardware.vibrator-service.samsung
+            android.hardware.light-service.samsung
+            android.hardware.health-service.samsung
+            android.hardware.power-service.pixel-libperfmgr
+            android.hardware.wifi-service
+            wpa_supplicant
+            hostapd
+            android.hardware.usb@1.3-service-qti
+            android.hardware.keymaster@4.0-service.samsung
+            android.hardware.gatekeeper@1.0-service
+            android.hardware.gatekeeper@1.0-impl
+            android.hardware.drm-service.clearkey
+            android.hardware.biometrics.fingerprint-service.samsung
+            android.hardware.camera.provider-service.samsung
+            libsecril-client
+            secril_config_svc
+            sehradiomanager
+            vendor.lineage.touch@1.0-service.samsung_sm8250
+            disable_configstore
+            vndservicemanager
+            hwservicemanager
+            servicemanager
+            init.r8q.rc
+            fstab.qcom
+            ueventd.qcom.rc
+          )
+          echo "=== Building ${#HAL_TARGETS[@]} native r8q HAL targets ==="
+          m -j"$(nproc)" "${HAL_TARGETS[@]}" || {
+            echo "Batch build hit a missing/optional target; building critical targets individually..."
+            for t in "${HAL_TARGETS[@]}"; do
+              echo "--- Building $t ---"
+              m -j"$(nproc)" "$t" || echo "WARN: optional target $t failed"
+            done
+          }
+          echo "=== Verify key built outputs ==="
+          ls -lh "$OUT_DIR/target/product/r8q/hybris-boot.img" "$OUT_DIR/target/product/r8q/dtbo.img"
+          ls -la "$OUT_DIR/target/product/r8q/vendor/bin/hw/" | head -n 40
+
+      - name: Package Stage 1 hybris-hal + headers + droid-system tarball
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/release-assets"
+          P="$OUT_DIR/target/product/r8q"
+          cp "$P/hybris-boot.img" "$GITHUB_WORKSPACE/release-assets/hybris-boot.img"
+          cp "$P/dtbo.img" "$GITHUB_WORKSPACE/release-assets/dtbo.img"
+          cp /tmp/mer_kernel_check.log "$GITHUB_WORKSPACE/release-assets/mer_kernel_check.log"
+
+          # 1. Pack droid-system-r8q (vendor, odm, system_ext) cleanly for Stage 2 RPM
+          mkdir -p /tmp/droid-system-stage
+          for d in vendor odm system_ext; do
+            if [ -d "$P/$d" ]; then
+              cp -a "$P/$d" /tmp/droid-system-stage/
+            else
+              mkdir -p "/tmp/droid-system-stage/$d"
+            fi
+          done
+          tar -cf "$GITHUB_WORKSPACE/release-assets/droid-system-r8q-21.0.tar" -C /tmp/droid-system-stage .
+          zstd -T0 -6 "$GITHUB_WORKSPACE/release-assets/droid-system-r8q-21.0.tar" -o "$GITHUB_WORKSPACE/release-assets/droid-system-r8q-21.0.tar.zst"
+          rm -f "$GITHUB_WORKSPACE/release-assets/droid-system-r8q-21.0.tar"
+          rm -rf /tmp/droid-system-stage
+
+          # 2. Pack minimal ANDROID_ROOT subset required by Stage 2 (droid-hal-device.inc + extract-headers.sh)
+          STG=/tmp/hadk-stage1
+          rm -rf "$STG"
+          mkdir -p "$STG/out/target/product/r8q" "$STG/out/target/product/r8q/obj"
+          for item in hybris-boot.img dtbo.img dtb.img kernel hybris-updater-script hybris-updater-unpack.sh root system vendor odm system_ext apex; do
+            if [ -e "$P/$item" ]; then
+              cp -a "$P/$item" "$STG/out/target/product/r8q/"
+            fi
+          done
+          if [ -d "$P/obj/include" ]; then
+            cp -a "$P/obj/include" "$STG/out/target/product/r8q/obj/"
+          fi
+          # Copy com.android.runtime bionic libs if in intermediates
+          if [ -d "$OUT_DIR/soong/.intermediates/art/build" ]; then
+            mkdir -p "$STG/out/soong/.intermediates/art"
+            cp -a "$OUT_DIR/soong/.intermediates/art/build" "$STG/out/soong/.intermediates/art/" 2>/dev/null || true
+          fi
+          # Copy headers & build helper sources needed by droid-hal-device.inc and extract-headers.sh
+          cd "$ANDROID_ROOT"
+          for src in \
+            build/make/core/version_defaults.mk \
+            build/core/version_defaults.mk \
+            device/samsung/r8q \
+            device/samsung/sm8250-common \
+            hybris/hybris-boot \
+            bionic/libc/include \
+            bionic/libc/kernel \
+            system/core/include \
+            system/core/libcutils/include \
+            system/core/libsparse \
+            system/logging/liblog/include \
+            system/libbase/include \
+            system/media/audio/include \
+            system/media/camera/include \
+            system/tools/mkbootimg \
+            hardware/libhardware/include \
+            hardware/libhardware_legacy/include \
+            frameworks/native/include \
+            frameworks/native/headers \
+            frameworks/native/libs/nativebase/include \
+            frameworks/native/libs/nativewindow/include \
+            frameworks/native/libs/arect/include \
+            frameworks/av/include \
+            external/droidmedia
+          do
+            if [ -e "$src" ]; then
+              mkdir -p "$STG/$(dirname "$src")"
+              cp -a "$src" "$STG/$src"
+            fi
+          done
+          tar --zstd -cf "$GITHUB_WORKSPACE/release-assets/hybris-hal-r8q-stage1.tar.zst" -C "$STG" .
+          rm -rf "$STG"
+          ls -lh "$GITHUB_WORKSPACE/release-assets/"
+
+      - name: Publish Stage 1 artifacts to GitHub Release (stage1-latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$GITHUB_WORKSPACE/port-repo"
+          gh release delete stage1-latest --yes 2>/dev/null || true
+          git tag -f stage1-latest
+          git push -f origin stage1-latest
+          gh release create stage1-latest \
+            --title "Stage 1: hybris-21.0 HAL & Kernel for S20 FE (r8q)" \
+            --notes "Built from mer-hybris hybris-21.0 + LineageOS 21 r8q (run #${{ github.run_number }})." \
+            "$GITHUB_WORKSPACE/release-assets/"*

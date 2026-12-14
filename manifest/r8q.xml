@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <!-- Remove giant non-HAL projects to fit cleanly inside GitHub Actions disk -->
+  <remove-project name="platform/cts" />
+  <remove-project name="platform/prebuilts/android-emulator" />
+  <remove-project name="platform/prebuilts/qemu-kernel" />
+  <remove-project name="LineageOS/android_external_chromium-webview_patches" />
+  <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_arm" />
+  <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_arm64" />
+  <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_x86" />
+  <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_x86_64" />
+
+  <!-- Samsung Galaxy S20 FE Snapdragon (r8q / SM-G780G) LineageOS 21 trees -->
+  <project path="device/samsung/r8q"
+           name="LineageOS/android_device_samsung_r8q"
+           remote="github"
+           revision="lineage-21"
+           clone-depth="1" />
+
+  <project path="device/samsung/sm8250-common"
+           name="LineageOS/android_device_samsung_sm8250-common"
+           remote="github"
+           revision="lineage-21"
+           clone-depth="1" />
+
+  <project path="kernel/samsung/sm8250"
+           name="LineageOS/android_kernel_samsung_sm8250"
+           remote="github"
+           revision="lineage-21"
+           clone-depth="1" />
+
+  <project path="hardware/samsung"
+           name="LineageOS/android_hardware_samsung"
+           remote="github"
+           revision="lineage-21"
+           clone-depth="1" />
+
+  <!-- Proprietary vendor blobs from TheMuppets (lineage-21) -->
+  <project path="vendor/samsung/r8q"
+           name="TheMuppets/proprietary_vendor_samsung_r8q"
+           remote="github"
+           revision="lineage-21"
+           clone-depth="1" />
+
+  <project path="vendor/samsung/sm8250-common"
+           name="TheMuppets/proprietary_vendor_samsung_sm8250-common"
+           remote="github"
+           revision="lineage-21"
+           clone-depth="1" />
+</manifest>

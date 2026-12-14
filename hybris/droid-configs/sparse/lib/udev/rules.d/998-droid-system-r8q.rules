@@ -1,0 +1,11 @@
+# Samsung Galaxy S20 FE (r8q / SM8250 UFS) block symlinks for Android HALs
+ENV{ID_PART_ENTRY_SCHEME}=="gpt", ENV{ID_PART_ENTRY_NAME}=="?*", SUBSYSTEM=="block", SYMLINK+="block/bootdevice/by-name/$env{ID_PART_ENTRY_NAME}"
+ENV{ID_PART_ENTRY_SCHEME}=="gpt", ENV{ID_PART_ENTRY_NAME}=="?*", SUBSYSTEM=="block", SYMLINK+="block/platform/soc/1d84000.ufshc/by-name/$env{ID_PART_ENTRY_NAME}"
+# Touchscreen & input permissions
+SUBSYSTEM=="input", KERNEL=="event*", MODE="0660", GROUP="input"
+# QSEECom / ION / KGSL / ADSP permissions for Qualcomm HALs
+KERNEL=="kgsl-3d0", MODE="0666"
+KERNEL=="ion", MODE="0666"
+KERNEL=="qseecom", MODE="0660", OWNER="system", GROUP="drmrpc"
+KERNEL=="spcom", MODE="0660", OWNER="system", GROUP="system"
+KERNEL=="wlan", MODE="0660", OWNER="wifi", GROUP="wifi"

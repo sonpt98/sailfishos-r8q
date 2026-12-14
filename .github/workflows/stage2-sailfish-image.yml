@@ -1,0 +1,185 @@
+name: Stage 2 - Build Sailfish OS 5.0 Image (r8q)
+
+on:
+  workflow_dispatch:
+    inputs:
+      sfos_release:
+        description: "Sailfish OS release version"
+        type: string
+        default: "5.0.0.62"
+      extra_name:
+        description: "Image extra tag (no dots allowed)"
+        type: string
+        default: "-r8q1"
+
+permissions:
+  contents: write
+
+jobs:
+  build-sailfish-image:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout sailfishos-r8q repo
+        uses: actions/checkout@v4
+        with:
+          path: port-repo
+
+      - name: Free disk space & install host tools
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/.ghcup 2>/dev/null || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl p7zip-full zstd tar bzip2 git qemu-user-static binfmt-support
+          df -h
+
+      - name: Download Stage 1 hybris-21.0 artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$GITHUB_WORKSPACE/port-repo"
+          mkdir -p "$HOME/hadk" "$HOME/stage1"
+          gh release download stage1-latest --dir "$HOME/stage1"
+          ls -lh "$HOME/stage1"
+          tar --zstd -xf "$HOME/stage1/hybris-hal-r8q-stage1.tar.zst" -C "$HOME/hadk"
+          # Prepare droid-system-r8q source tarball
+          mkdir -p "$HOME/hadk/hybris/droid-system-r8q/rpm"
+          cp "$GITHUB_WORKSPACE/port-repo/hybris/droid-system-r8q/rpm/droid-system-r8q.spec" \
+             "$HOME/hadk/hybris/droid-system-r8q/rpm/"
+          zstd -d "$HOME/stage1/droid-system-r8q-21.0.tar.zst" \
+               -o "$HOME/hadk/hybris/droid-system-r8q/rpm/droid-system-r8q-21.0.tar"
+
+      - name: Assemble HADK device repos (droid-hal, droid-configs, droid-hal-version)
+        run: |
+          cd "$HOME/hadk"
+          # 1. rpm/ (droid-hal-r8q)
+          mkdir -p rpm
+          cp "$GITHUB_WORKSPACE/port-repo/rpm/droid-hal-r8q.spec" rpm/
+          git clone --depth=1 https://github.com/mer-hybris/droid-hal-device rpm/dhd
+
+          # 2. hybris/droid-configs
+          mkdir -p hybris/droid-configs
+          cp -a "$GITHUB_WORKSPACE/port-repo/hybris/droid-configs/." hybris/droid-configs/
+          mkdir -p hybris/droid-configs/sparse/lib/systemd/system/multi-user.target.wants
+          ln -sf ../r8q-wlan-init.service \
+            hybris/droid-configs/sparse/lib/systemd/system/multi-user.target.wants/r8q-wlan-init.service
+          chmod 0755 hybris/droid-configs/sparse/usr/bin/droid/r8q-wlan-init.sh
+          git clone --depth=1 https://github.com/mer-hybris/droid-hal-configs hybris/droid-configs/droid-configs-device
+
+          # 3. hybris/droid-hal-version-r8q
+          mkdir -p hybris/droid-hal-version-r8q/rpm
+          cp "$GITHUB_WORKSPACE/port-repo/hybris/droid-hal-version-r8q/rpm/droid-hal-version-r8q.spec" \
+             hybris/droid-hal-version-r8q/rpm/
+          git clone --depth=1 https://github.com/mer-hybris/droid-hal-version \
+            hybris/droid-hal-version-r8q/droid-hal-version
+
+          # Initialize local git repos so mb2 can determine versions cleanly
+          for d in rpm hybris/droid-configs hybris/droid-hal-version-r8q hybris/droid-system-r8q; do
+            (
+              cd "$d"
+              git init
+              git config user.name "Sailfish r8q CI"
+              git config user.email "ci@sailfishos-r8q.local"
+              git add -A
+              git commit -m "Initial r8q HADK package" || true
+            )
+          done
+
+      - name: Setup Jolla Sailfish OS Platform SDK & Target (5.0.0.62 aarch64)
+        run: |
+          SFOS="${{ inputs.sfos_release }}"
+          export PLATFORM_SDK_ROOT=/srv/sailfishos
+          sudo mkdir -p "$PLATFORM_SDK_ROOT/sdks/sfossdk"
+          mkdir -p "$HOME/sdk-dl"
+          echo "=== Downloading Platform SDK chroot ==="
+          curl -fSL -o "$HOME/sdk-dl/sfossdk.tar.bz2" \
+            https://releases.sailfishos.org/sdk/installers/latest/Jolla-latest-SailfishOS_Platform_SDK_Chroot-i486.tar.bz2
+          sudo tar --numeric-owner -xjf "$HOME/sdk-dl/sfossdk.tar.bz2" -C "$PLATFORM_SDK_ROOT/sdks/sfossdk"
+          rm -f "$HOME/sdk-dl/sfossdk.tar.bz2"
+
+          echo "=== Downloading Tooling & aarch64 Target ($SFOS) ==="
+          curl -fSL -o "$HOME/sdk-dl/tooling.tar.7z" \
+            "https://releases.sailfishos.org/sdk/targets/Sailfish_OS-${SFOS}-Sailfish_SDK_Tooling-i486.tar.7z"
+          curl -fSL -o "$HOME/sdk-dl/target.tar.7z" \
+            "https://releases.sailfishos.org/sdk/targets/Sailfish_OS-${SFOS}-Sailfish_SDK_Target-aarch64.tar.7z"
+
+          cat <<'EOF' > "$HOME/.hadk.env"
+          export ANDROID_ROOT="$HOME/hadk"
+          export VENDOR="samsung"
+          export DEVICE="r8q"
+          export PORT_ARCH="aarch64"
+          EOF
+
+          # Install HADK tools, tooling, and target inside Platform SDK
+          "$PLATFORM_SDK_ROOT/sdks/sfossdk/sdk-chroot" bash -exc "
+            sudo zypper --non-interactive ref
+            sudo zypper --non-interactive in android-tools-hadk kmod createrepo_c
+            sdk-assistant tooling create -y SailfishOS-${SFOS} \$HOME/sdk-dl/tooling.tar.7z
+            sdk-assistant target create -y --tooling SailfishOS-${SFOS} samsung-r8q-aarch64 \$HOME/sdk-dl/target.tar.7z
+          "
+          rm -rf "$HOME/sdk-dl"
+
+      - name: Build droid-hal, droid-system, droid-configs, middleware, version, and MIC image
+        run: |
+          SFOS="${{ inputs.sfos_release }}"
+          EXTRA="${{ inputs.extra_name }}"
+          export PLATFORM_SDK_ROOT=/srv/sailfishos
+
+          cat <<EOF > "$HOME/run_stage2.sh"
+          #!/bin/bash
+          set -exo pipefail
+          source "\$HOME/.hadk.env"
+          cd "\$ANDROID_ROOT"
+
+          echo "=== 1. Build droid-hal-r8q ==="
+          rpm/dhd/helpers/build_packages.sh --droid-hal
+
+          echo "=== 2. Build droid-system-r8q (Android 14 vendor/odm/system_ext) ==="
+          mkdir -p "\$ANDROID_ROOT/droid-local-repo/\$DEVICE/droid-system-r8q"
+          (
+            cd "\$ANDROID_ROOT/hybris/droid-system-r8q"
+            mb2 -t "\$VENDOR-\$DEVICE-\$PORT_ARCH" \
+                --output-dir "\$ANDROID_ROOT/droid-local-repo/\$DEVICE/droid-system-r8q" \
+                -s rpm/droid-system-r8q.spec build
+          )
+          createrepo_c "\$ANDROID_ROOT/droid-local-repo/\$DEVICE"
+
+          echo "=== 3. Build droid-config-r8q ==="
+          rpm/dhd/helpers/build_packages.sh --configs
+
+          echo "=== 4. Build Hybris middleware (libhybris, pulseaudio-droid-hidl, mce, hwc) ==="
+          rpm/dhd/helpers/build_packages.sh --mw
+
+          echo "=== 5. Build droid-hal-version-r8q ==="
+          rpm/dhd/helpers/build_packages.sh --version
+
+          echo "=== 6. Build flashable Sailfish OS ${SFOS} zip via MIC ==="
+          export RELEASE="${SFOS}"
+          export EXTRA_NAME="${EXTRA}"
+          rpm/dhd/helpers/build_packages.sh --mic
+
+          echo "=== Generated image files ==="
+          ls -lh "\$ANDROID_ROOT"/sfe-r8q-*/*.zip "\$ANDROID_ROOT"/sfe-r8q-*/*.tar.bz2 2>/dev/null || find "\$ANDROID_ROOT" -maxdepth 3 -name 'sailfishos-*.zip' -o -name 'sfe-*.zip'
+          EOF
+          chmod +x "$HOME/run_stage2.sh"
+
+          "$PLATFORM_SDK_ROOT/sdks/sfossdk/sdk-chroot" "$HOME/run_stage2.sh"
+
+      - name: Publish Sailfish OS 5.0 flashable image to GitHub Release (sfos-r8q-latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$GITHUB_WORKSPACE/port-repo"
+          mkdir -p "$GITHUB_WORKSPACE/sfos-release"
+          find "$HOME/hadk" -maxdepth 3 \( -name 'sailfishos-*.zip' -o -name 'sfe-*.zip' \) -exec cp {} "$GITHUB_WORKSPACE/sfos-release/" \;
+          cp "$HOME/stage1/hybris-boot.img" "$GITHUB_WORKSPACE/sfos-release/"
+          cp "$HOME/stage1/dtbo.img" "$GITHUB_WORKSPACE/sfos-release/"
+          ls -lh "$GITHUB_WORKSPACE/sfos-release/"
+
+          gh release delete sfos-r8q-latest --yes 2>/dev/null || true
+          git tag -f sfos-r8q-latest
+          git push -f origin sfos-r8q-latest
+          gh release create sfos-r8q-latest \
+            --title "Sailfish OS ${{ inputs.sfos_release }} for Galaxy S20 FE (r8q)" \
+            --notes "HADK hybris-21.0 port for Samsung Galaxy S20 FE Snapdragon (r8q). Flash hybris-boot.img, dtbo.img, and sailfishos-*.zip in OrangeFox Recovery." \
+            "$GITHUB_WORKSPACE/sfos-release/"*

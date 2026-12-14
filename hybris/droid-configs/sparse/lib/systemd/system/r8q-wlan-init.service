@@ -1,0 +1,12 @@
+[Unit]
+Description=Initialize Qualcomm qca_cld3 WLAN on Galaxy S20 FE (r8q)
+After=droid-hal-init.service local-fs.target
+Before=connman.service wpa_supplicant.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/droid/r8q-wlan-init.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
