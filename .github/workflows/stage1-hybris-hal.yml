@@ -209,7 +209,7 @@ jobs:
             linker libc libc_32 com.android.runtime \
             init_second_stage init.rc init.environ.rc \
             ueventd.rc fstab.qcom apexd servicemanager android.system.suspend-service \
-            adbd adb logcat libselinux_stubs e2fsdroid bootctl fec
+            adbd logcat libselinux_stubs e2fsdroid bootctl fec
           df -h
           free -h
 
