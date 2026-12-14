@@ -109,6 +109,8 @@ jobs:
           python3 "$GITHUB_WORKSPACE/port-repo/patches/patch_soong_ravenwood.py" build/soong/java/ravenwood.go
           echo "=== 1c. Cap soong_build Go heap at 12 GiB (env -i strips GOMEMLIMIT) ==="
           python3 "$GITHUB_WORKSPACE/port-repo/patches/patch_soong_memlimit.py" build/soong/cmd/soong_build/main.go
+          echo "=== 1d. Downgrade duplicate CtsBionicRootTestCases license metadata error in definitions.mk ==="
+          python3 "$GITHUB_WORKSPACE/port-repo/patches/patch_kati_license_dup.py" build/make/core/definitions.mk
           echo "=== 2. Patch hybris-boot/fixup-mountpoints for r8q ==="
           python3 "$GITHUB_WORKSPACE/port-repo/patches/patch_fixup_mountpoints.py" hybris/hybris-boot/fixup-mountpoints
           echo "=== 3. Add r8q_sailfish.config to kernel & BoardConfig.mk ==="
