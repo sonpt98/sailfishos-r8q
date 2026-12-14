@@ -17,15 +17,12 @@
 %define makefstab_skip_entries / /system /system_ext /product /vendor /odm /metadata /carrier /dqmdbg /spu
 
 %define straggler_files \
-/apex\
-/bootstrap-apex\
 /bugreports\
 /cache\
 /carrier\
 /d\
 /dqmdbg\
 /efs\
-/init.environ.rc\
 /metadata\
 /misc\
 /odm\
@@ -39,8 +36,6 @@
 /system_ext\
 /vendor\
 /linkerconfig\
-/selinux_version\
-/service_contexts\
 %{nil}
 
 %include rpm/dhd/droid-hal-device.inc

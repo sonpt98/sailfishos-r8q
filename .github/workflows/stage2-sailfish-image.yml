@@ -147,8 +147,17 @@ jobs:
           echo "=== 3. Build droid-config-r8q ==="
           rpm/dhd/helpers/build_packages.sh --configs
 
-          echo "=== 4. Build Hybris middleware (libhybris, pulseaudio-droid-hidl, mce, hwc) ==="
-          rpm/dhd/helpers/build_packages.sh --mw
+          echo "=== 4. Build Hybris middleware (non-interactive per repo) ==="
+          for mw_repo in \
+            https://github.com/mer-hybris/libhybris \
+            https://github.com/mer-hybris/pulseaudio-modules-droid.git \
+            https://github.com/mer-hybris/pulseaudio-modules-droid-hidl.git \
+            https://github.com/mer-hybris/mce-plugin-libhybris \
+            https://github.com/mer-hybris/qt5-qpa-hwcomposer-plugin
+          do
+            echo "--- Building middleware: \$mw_repo ---"
+            rpm/dhd/helpers/build_packages.sh --mw="\$mw_repo"
+          done
 
           echo "=== 5. Build droid-hal-version-r8q ==="
           rpm/dhd/helpers/build_packages.sh --version
@@ -159,7 +168,7 @@ jobs:
           rpm/dhd/helpers/build_packages.sh --mic
 
           echo "=== Generated image files ==="
-          ls -lh "\$ANDROID_ROOT"/sfe-r8q-*/*.zip "\$ANDROID_ROOT"/sfe-r8q-*/*.tar.bz2 2>/dev/null || find "\$ANDROID_ROOT" -maxdepth 3 -name 'sailfishos-*.zip' -o -name 'sfe-*.zip'
+          find "\$ANDROID_ROOT" -maxdepth 3 \( -name 'sailfishos-*.zip' -o -name 'sfe-*.zip' -o -name 'sfe-*.tar.bz2' \) -exec ls -lh {} +
           EOF
           chmod +x "$HOME/run_stage2.sh"
 
@@ -171,7 +180,7 @@ jobs:
         run: |
           cd "$GITHUB_WORKSPACE/port-repo"
           mkdir -p "$GITHUB_WORKSPACE/sfos-release"
-          find "$HOME/hadk" -maxdepth 3 \( -name 'sailfishos-*.zip' -o -name 'sfe-*.zip' \) -exec cp {} "$GITHUB_WORKSPACE/sfos-release/" \;
+          find "$HOME/hadk" -maxdepth 3 \( -name 'sailfishos-*.zip' -o -name 'sfe-*.zip' -o -name 'sfe-*.tar.bz2' \) -exec cp {} "$GITHUB_WORKSPACE/sfos-release/" \;
           cp "$HOME/stage1/hybris-boot.img" "$GITHUB_WORKSPACE/sfos-release/"
           cp "$HOME/stage1/dtbo.img" "$GITHUB_WORKSPACE/sfos-release/"
           ls -lh "$GITHUB_WORKSPACE/sfos-release/"

@@ -2,6 +2,7 @@
 Summary: Jolla HW Adaptation r8q (Samsung Galaxy S20 FE Snapdragon)
 Requires: droid-hal-r8q
 Requires: droid-hal-r8q-img-boot
+Requires: droid-hal-r8q-kernel-modules
 Requires: droid-hal-r8q-kernel-dtbo
 Requires: droid-hal-r8q-tools
 Requires: droid-system-r8q

@@ -4,6 +4,7 @@ Version:    21.0
 Release:    1
 License:    Proprietary
 Source0:    %{name}-%{version}.tar
+Provides:   droid-system
 AutoReqProv: no
 
 %define _build_id_links none
