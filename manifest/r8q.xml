@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <manifest>
   <!-- Remove giant non-HAL projects to fit cleanly inside GitHub Actions disk -->
-  <remove-project name="platform/cts" />
-  <remove-project name="platform/prebuilts/android-emulator" />
-  <remove-project name="platform/prebuilts/qemu-kernel" />
-  <remove-project name="LineageOS/android_external_chromium-webview_patches" />
-  <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_arm" />
-  <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_arm64" />
-  <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_x86" />
-  <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_x86_64" />
+  <remove-project name="platform/cts" optional="true" />
+  <remove-project name="platform/prebuilts/android-emulator" optional="true" />
+  <remove-project name="platform/prebuilts/qemu-kernel" optional="true" />
+  <remove-project name="LineageOS/android_external_chromium-webview_patches" optional="true" />
+  <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_arm" optional="true" />
+  <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_arm64" optional="true" />
+  <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_x86" optional="true" />
+  <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_x86_64" optional="true" />
 
   <!-- Samsung Galaxy S20 FE Snapdragon (r8q / SM-G780G) LineageOS 21 trees -->
   <project path="device/samsung/r8q"
