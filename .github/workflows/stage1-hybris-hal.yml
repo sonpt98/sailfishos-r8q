@@ -30,7 +30,7 @@ jobs:
         run: |
           echo "=== Disk BEFORE cleanup ==="
           df -h
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/.ghcup /usr/share/swift /usr/local/share/boost /usr/local/share/chromium /usr/local/bin/aliyun /usr/local/bin/azcopy /usr/local/bin/bicep /usr/local/bin/cmake-gui /usr/local/bin/cpack /usr/local/bin/ctest /usr/local/bin/helm /usr/local/bin/hub /usr/local/bin/kubectl /usr/local/bin/minikube /usr/local/bin/packer /usr/local/bin/pulumi* /usr/local/bin/terraform 2>/dev/null || true
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /opt/az /usr/local/.ghcup /usr/share/swift /usr/share/miniconda /usr/local/share/boost /usr/local/share/chromium /usr/local/share/powershell /usr/local/julia* /usr/share/gradle* /usr/share/maven* /usr/lib/jvm/temurin* /usr/local/lib/node_modules /var/lib/snapd /usr/local/bin/aliyun /usr/local/bin/azcopy /usr/local/bin/bicep /usr/local/bin/cmake-gui /usr/local/bin/cpack /usr/local/bin/ctest /usr/local/bin/helm /usr/local/bin/hub /usr/local/bin/kubectl /usr/local/bin/minikube /usr/local/bin/packer /usr/local/bin/pulumi* /usr/local/bin/terraform 2>/dev/null || true
           sudo docker image prune -af 2>/dev/null || true
           sudo swapoff -a 2>/dev/null || true
           sudo rm -f /mnt/swapfile 2>/dev/null || true
@@ -78,8 +78,13 @@ jobs:
           mkdir -p .repo/local_manifests
           cp "$GITHUB_WORKSPACE/port-repo/manifest/r8q.xml" .repo/local_manifests/r8q.xml
           repo sync -c --no-clone-bundle --no-tags --optimized-fetch --prune --force-sync -j8
-          # Free .repo object overhead we don't need after checkout
-          echo "=== Disk after repo sync ==="
+          echo "=== Disk right after repo sync ==="
+          df -h
+          echo "=== Reclaiming ~55+ GB from .repo git objects and unneeded test/CTS dirs ==="
+          rm -rf .repo
+          find . -maxdepth 5 -name '.git' -type l -delete 2>/dev/null || true
+          rm -rf cts test tools/tradefederation packages/modules/*/tests packages/modules/*/*/tests 2>/dev/null || true
+          echo "=== Disk AFTER reclaiming .repo ==="
           df -h
 
       - name: Apply hybris-21.0 patches, Sailfish kernel config, and r8q mountpoints
@@ -107,12 +112,12 @@ jobs:
           cd "$ANDROID_ROOT"
           export OUT_DIR="$OUT_DIR"
           export USE_CCACHE=0
+          export ALLOW_MISSING_DEPENDENCIES=true
           # Disable Soong sandbox/memory bloat on 16 GB CI runner
           export _JAVA_OPTIONS="-Xmx6g"
           set +u
           source build/envsetup.sh
           lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
-          rm -f .repo/local_manifests/roomservice.xml
           echo "=== Building hybris-hal + hybris-boot + dtboimage + com.android.runtime ==="
           m -j"$(nproc)" hybris-hal hybris-boot dtboimage com.android.runtime
           echo "=== Disk after hybris-hal ==="
@@ -139,6 +144,7 @@ jobs:
         run: |
           cd "$ANDROID_ROOT"
           export OUT_DIR="$OUT_DIR"
+          export ALLOW_MISSING_DEPENDENCIES=true
           export _JAVA_OPTIONS="-Xmx6g"
           set +u
           source build/envsetup.sh
