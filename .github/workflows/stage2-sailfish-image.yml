@@ -33,7 +33,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends curl p7zip-full zstd tar bzip2 git qemu-user-static binfmt-support
           df -h
 
-      - name: Download Stage 1 hybris-21.0 artifacts
+      - name: Download Stage 1 artifacts, hydrate helper sources & merge TheMuppets blobs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -42,12 +42,136 @@ jobs:
           gh release download stage1-latest --dir "$HOME/stage1"
           ls -lh "$HOME/stage1"
           tar --zstd -xf "$HOME/stage1/hybris-hal-r8q-stage1.tar.zst" -C "$HOME/hadk"
-          # Prepare droid-system-r8q source tarball
+
+          echo "=== Hydrating helper sources & headers for droid-hal-device.inc ==="
+          # 1. mer-kernel-check
+          git clone --depth=1 https://github.com/mer-hybris/mer-kernel-check "$HOME/hadk/hybris/mer-kernel-check"
+
+          # 2. system/libbase (.cpp needed for simg2img/img2simg on Android >= 13)
+          git clone --depth=1 --branch lineage-21.0 https://github.com/LineageOS/android_system_libbase /tmp/libbase
+          cp -a /tmp/libbase/. "$HOME/hadk/system/libbase/"
+          rm -rf /tmp/libbase
+
+          # 3. system/core subdirs (libsystem, libutils, libsync) + include/private symlink for extract-headers.sh
+          git clone --depth=1 --branch lineage-21.0 https://github.com/LineageOS/android_system_core /tmp/syscore
+          for d in libsystem libutils libsync; do
+            if [ -d "/tmp/syscore/$d" ]; then
+              cp -a "/tmp/syscore/$d" "$HOME/hadk/system/core/"
+            fi
+          done
+          ln -sfn ../libcutils/include/private "$HOME/hadk/system/core/include/private"
+          rm -rf /tmp/syscore
+
+          # 4. bionic/libc/private for extract-headers.sh
+          git clone --depth=1 --branch lineage-21.0 --filter=blob:none --sparse https://github.com/LineageOS/android_bionic /tmp/bionic
+          git -C /tmp/bionic sparse-checkout set libc/private
+          mkdir -p "$HOME/hadk/bionic/libc"
+          cp -a /tmp/bionic/libc/private "$HOME/hadk/bionic/libc/"
+          rm -rf /tmp/bionic
+
+          # 5. build/make/tools/fs_config/fs_config_generator.py for usergroupgen
+          git clone --depth=1 --branch lineage-21.0 --filter=blob:none --sparse https://github.com/LineageOS/android_build /tmp/abuild
+          git -C /tmp/abuild sparse-checkout set tools/fs_config
+          mkdir -p "$HOME/hadk/build/make/tools"
+          cp -a /tmp/abuild/tools/fs_config "$HOME/hadk/build/make/tools/"
+          rm -rf /tmp/abuild
+
+          echo "=== Merging TheMuppets proprietary blobs + Stage 1 HALs into droid-system-r8q ==="
+          DS_STAGE=/tmp/ds-merge
+          rm -rf "$DS_STAGE"
+          mkdir -p "$DS_STAGE/system" "$DS_STAGE/vendor/etc/vintf/manifest" "$DS_STAGE/odm" "$DS_STAGE/system_ext"
+
+          # Clone TheMuppets SM8250-common + r8q proprietary vendor trees (lineage-21)
+          git clone --depth=1 --branch lineage-21 https://github.com/TheMuppets/proprietary_vendor_samsung_sm8250-common /tmp/vendor-sm8250
+          git clone --depth=1 --branch lineage-21 https://github.com/TheMuppets/proprietary_vendor_samsung_r8q /tmp/vendor-r8q
+
+          # Base layer: sm8250-common proprietary (vendor, system_ext)
+          [ -d /tmp/vendor-sm8250/proprietary/vendor ] && cp -a /tmp/vendor-sm8250/proprietary/vendor/. "$DS_STAGE/vendor/"
+          [ -d /tmp/vendor-sm8250/proprietary/system_ext ] && cp -a /tmp/vendor-sm8250/proprietary/system_ext/. "$DS_STAGE/system_ext/"
+          # Device layer: r8q proprietary (vendor)
+          [ -d /tmp/vendor-r8q/proprietary/vendor ] && cp -a /tmp/vendor-r8q/proprietary/vendor/. "$DS_STAGE/vendor/"
+          rm -rf /tmp/vendor-sm8250 /tmp/vendor-r8q
+
+          # Top layer: Stage 1 freshly compiled Android 14 vendor/odm/system_ext HALs (override blobs)
+          tar --zstd -xpf "$HOME/stage1/droid-system-r8q-21.0.tar.zst" -C "$DS_STAGE"
+
+          # Include Stage 1 compiled Android 14 /system (linker64, servicemanager, apexd, com.android.runtime.apex, lib64)
+          cp -a "$HOME/hadk/out/target/product/r8q/system/." "$DS_STAGE/system/"
+
+          # Strip Android Java apps/frameworks/overlays not used by Sailfish OS
+          rm -rf "$DS_STAGE/vendor/app" "$DS_STAGE/vendor/priv-app" "$DS_STAGE/vendor/overlay" \
+                 "$DS_STAGE/system_ext/app" "$DS_STAGE/system_ext/priv-app" "$DS_STAGE/system_ext/framework" \
+                 "$DS_STAGE/system/addon.d" 2>/dev/null || true
+          find "$DS_STAGE" -type f \( -name '*.apk' -o -name '*.odex' -o -name '*.vdex' -o -name '*.jar' \) -delete 2>/dev/null || true
+
+          # Install VINTF device manifests from device tree
+          cp -a "$HOME/hadk/device/samsung/sm8250-common/configs/manifest.xml" "$DS_STAGE/vendor/etc/vintf/manifest.xml"
+          cp -a "$HOME/hadk/device/samsung/r8q/configs/manifest.xml" "$DS_STAGE/vendor/etc/vintf/manifest/manifest_r8q.xml"
+
+          # Generate /system/build.prop, /vendor/build.prop, /odm/build.prop
+          cat <<'PROPEOF' > "$DS_STAGE/system/build.prop"
+          ro.build.version.release=14
+          ro.build.version.sdk=34
+          ro.build.id=AP2A.240905.003
+          ro.product.brand=samsung
+          ro.product.manufacturer=samsung
+          ro.product.device=r8q
+          ro.product.name=lineage_r8q
+          ro.product.model=SM-G780G
+          ro.product.board=kona
+          ro.board.platform=kona
+          ro.hardware=qcom
+          ro.hardware.egl=adreno
+          ro.hardware.gralloc=kona
+          ro.hardware.vulkan=adreno
+          ro.sf.lcd_density=420
+          PROPEOF
+          cat "$HOME/hadk/device/samsung/sm8250-common/system.prop" >> "$DS_STAGE/system/build.prop"
+
+          cat <<'VPROPEOF' > "$DS_STAGE/vendor/build.prop"
+          ro.vendor.build.version.release=14
+          ro.vendor.build.version.sdk=34
+          ro.product.vendor.device=r8q
+          ro.product.vendor.brand=samsung
+          ro.product.vendor.manufacturer=samsung
+          ro.product.vendor.model=SM-G780G
+          ro.board.platform=kona
+          ro.hardware=qcom
+          ro.hardware.egl=adreno
+          ro.hardware.gralloc=kona
+          ro.hardware.vulkan=adreno
+          VPROPEOF
+          cat "$HOME/hadk/device/samsung/sm8250-common/vendor.prop" >> "$DS_STAGE/vendor/build.prop"
+          cat "$HOME/hadk/device/samsung/r8q/vendor.prop" >> "$DS_STAGE/vendor/build.prop"
+
+          cp "$HOME/hadk/device/samsung/sm8250-common/odm.prop" "$DS_STAGE/odm/build.prop"
+
+          echo "=== Verifying merged droid-system-r8q critical files ==="
+          for f in \
+            vendor/lib64/egl/libEGL_adreno.so \
+            vendor/lib64/egl/libGLESv2_adreno.so \
+            vendor/bin/hw/vendor.qti.hardware.display.composer-service \
+            vendor/bin/hw/vendor.qti.hardware.display.allocator-service \
+            vendor/bin/hw/android.hardware.audio.service \
+            vendor/etc/vintf/manifest.xml \
+            vendor/build.prop \
+            system/bin/linker64 \
+            system/apex/com.android.runtime.apex \
+            system/build.prop \
+            system_ext/bin/hwservicemanager
+          do
+            ls -lh "$DS_STAGE/$f"
+          done
+
+          # Pack merged droid-system-r8q source tarball
           mkdir -p "$HOME/hadk/hybris/droid-system-r8q/rpm"
           cp "$GITHUB_WORKSPACE/port-repo/hybris/droid-system-r8q/rpm/droid-system-r8q.spec" \
              "$HOME/hadk/hybris/droid-system-r8q/rpm/"
-          zstd -d "$HOME/stage1/droid-system-r8q-21.0.tar.zst" \
-               -o "$HOME/hadk/hybris/droid-system-r8q/rpm/droid-system-r8q-21.0.tar"
+          printf "*.tar\n" > "$HOME/hadk/hybris/droid-system-r8q/.gitignore"
+          tar -cf "$HOME/hadk/hybris/droid-system-r8q/rpm/droid-system-r8q-21.0.tar" -C "$DS_STAGE" .
+          ls -lh "$HOME/hadk/hybris/droid-system-r8q/rpm/droid-system-r8q-21.0.tar"
+          rm -rf "$DS_STAGE"
+          df -h
 
       - name: Assemble HADK device repos (droid-hal, droid-configs, droid-hal-version)
         run: |
@@ -113,7 +237,7 @@ jobs:
           # Install HADK tools, tooling, and target inside Platform SDK
           "$PLATFORM_SDK_ROOT/sdks/sfossdk/sdk-chroot" bash -exc "
             sudo zypper --non-interactive ref
-            sudo zypper --non-interactive in android-tools-hadk kmod createrepo_c
+            sudo zypper --non-interactive in android-tools-hadk kmod createrepo_c zip
             sdk-assistant tooling create -y SailfishOS-${SFOS} \$HOME/sdk-dl/tooling.tar.7z
             sdk-assistant target create -y --tooling SailfishOS-${SFOS} samsung-r8q-aarch64 \$HOME/sdk-dl/target.tar.7z
           "
@@ -134,15 +258,16 @@ jobs:
           echo "=== 1. Build droid-hal-r8q ==="
           rpm/dhd/helpers/build_packages.sh --droid-hal
 
-          echo "=== 2. Build droid-system-r8q (Android 14 vendor/odm/system_ext) ==="
+          echo "=== 2. Build droid-system-r8q (Android 14 system/vendor/odm/system_ext + blobs) ==="
           mkdir -p "\$ANDROID_ROOT/droid-local-repo/\$DEVICE/droid-system-r8q"
           (
             cd "\$ANDROID_ROOT/hybris/droid-system-r8q"
             mb2 -t "\$VENDOR-\$DEVICE-\$PORT_ARCH" \
+                --no-fix-version \
                 --output-dir "\$ANDROID_ROOT/droid-local-repo/\$DEVICE/droid-system-r8q" \
                 -s rpm/droid-system-r8q.spec build
           )
-          createrepo_c "\$ANDROID_ROOT/droid-local-repo/\$DEVICE"
+          ls -lh "\$ANDROID_ROOT/droid-local-repo/\$DEVICE/droid-system-r8q/"
 
           echo "=== 3. Build droid-config-r8q ==="
           rpm/dhd/helpers/build_packages.sh --configs

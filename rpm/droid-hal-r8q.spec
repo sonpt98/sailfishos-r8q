@@ -16,26 +16,38 @@
 # Dynamic partitions live inside rootfs via droid-system-r8q; skip android logical mounts
 %define makefstab_skip_entries / /system /system_ext /product /vendor /odm /metadata /carrier /dqmdbg /spu
 
+# Remove directories owned by Sailfish filesystem RPM or droid-system-r8q RPM
+%define custom_install_cmds \
+rm -rf $RPM_BUILD_ROOT/tmp $RPM_BUILD_ROOT/mnt $RPM_BUILD_ROOT/system $RPM_BUILD_ROOT/vendor $RPM_BUILD_ROOT/system_ext $RPM_BUILD_ROOT/efs\
+%{nil}
+
+# Exact remaining root/ entries from Stage 1 hybris-21.0 build
 %define straggler_files \
+/acct\
 /bugreports\
 /cache\
 /carrier\
+/config\
 /d\
+/data_mirror\
+/debug_ramdisk\
 /dqmdbg\
-/efs\
+/linkerconfig\
 /metadata\
 /misc\
-/odm\
+/odm_dlkm\
+/oem\
 /omr\
 /optics\
-/persist\
+/postinstall\
 /prism\
 /product\
 /sdcard\
+/second_stage_resources\
 /spu\
-/system_ext\
-/vendor\
-/linkerconfig\
+/storage\
+/system_dlkm\
+/vendor_dlkm\
 %{nil}
 
 %include rpm/dhd/droid-hal-device.inc
