@@ -55,8 +55,8 @@ Requires: libgbinder-tools
 # Device lock (allow untrusted software during bring-up)
 Requires: jolla-devicelock-daemon-encsfa
 
-# Splash
-Requires: yamuisplash
+# Splash (optional; keep disabled until first boot verified)
+#Requires: yamuisplash
 
 # Media (enable after initial GUI bring-up)
 #Requires: gstreamer1.0-droid

@@ -319,6 +319,9 @@ jobs:
           rpm/dhd/helpers/build_packages.sh --configs
 
           echo "=== 4. Build Hybris middleware (non-interactive per repo) ==="
+          # Ensure pulseaudio is installed in target so pulseaudio-modules-droid*.spec
+          # can resolve %(rpm -q --qf '%{version}' pulseaudio) at spec parse time
+          sdk-assistant maintain "\$VENDOR-\$DEVICE-\$PORT_ARCH" zypper --non-interactive in pulseaudio pulseaudio-devel
           for mw_repo in \
             https://github.com/mer-hybris/libhybris \
             https://github.com/mer-hybris/pulseaudio-modules-droid.git \
@@ -339,7 +342,7 @@ jobs:
           rpm/dhd/helpers/build_packages.sh --mic
 
           echo "=== Generated image files ==="
-          find "\$ANDROID_ROOT" -maxdepth 3 \( -name 'sailfishos-*.zip' -o -name 'sfe-*.zip' -o -name 'sfe-*.tar.bz2' \) -exec ls -lh {} +
+          find "\$ANDROID_ROOT" -maxdepth 4 \( -iname '*sailfish*.zip' -o -name 'sfe-*.zip' -o -name 'sfe-*.tar.bz2' \) -exec ls -lh {} +
           EOF
           chmod +x "$HOME/run_stage2.sh"
 
@@ -351,7 +354,7 @@ jobs:
         run: |
           cd "$GITHUB_WORKSPACE/port-repo"
           mkdir -p "$GITHUB_WORKSPACE/sfos-release"
-          find "$HOME/hadk" -maxdepth 3 \( -name 'sailfishos-*.zip' -o -name 'sfe-*.zip' -o -name 'sfe-*.tar.bz2' \) -exec cp {} "$GITHUB_WORKSPACE/sfos-release/" \;
+          find "$HOME/hadk" -maxdepth 4 \( -iname '*sailfish*.zip' -o -name 'sfe-*.zip' -o -name 'sfe-*.tar.bz2' \) -exec cp {} "$GITHUB_WORKSPACE/sfos-release/" \;
           cp "$HOME/stage1/hybris-boot.img" "$GITHUB_WORKSPACE/sfos-release/"
           cp "$HOME/stage1/dtbo.img" "$GITHUB_WORKSPACE/sfos-release/"
           ls -lh "$GITHUB_WORKSPACE/sfos-release/"
