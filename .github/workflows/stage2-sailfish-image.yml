@@ -289,64 +289,92 @@ jobs:
           "
           rm -rf "$HOME/sdk-dl"
 
-      - name: Build droid-hal, droid-system, droid-configs, middleware, version, and MIC image
+      - name: 7a. Build droid-hal-r8q
+        timeout-minutes: 15
+        run: |
+          export PLATFORM_SDK_ROOT=/srv/sailfishos
+          "$PLATFORM_SDK_ROOT/sdks/sfossdk/sdk-chroot" bash -exo pipefail -c '
+            source "$HOME/.hadk.env"
+            cd "$ANDROID_ROOT"
+            rpm/dhd/helpers/build_packages.sh --droid-hal
+            ls -lh "$ANDROID_ROOT/droid-local-repo/$DEVICE/droid-hal-$DEVICE/"
+          '
+
+      - name: 7b. Build droid-system-r8q (Android 14 system/vendor/odm/system_ext + blobs)
+        timeout-minutes: 20
+        run: |
+          export PLATFORM_SDK_ROOT=/srv/sailfishos
+          "$PLATFORM_SDK_ROOT/sdks/sfossdk/sdk-chroot" bash -exo pipefail -c '
+            source "$HOME/.hadk.env"
+            mkdir -p "$ANDROID_ROOT/droid-local-repo/$DEVICE/droid-system-r8q"
+            cd "$ANDROID_ROOT/hybris/droid-system-r8q"
+            mb2 -t "$VENDOR-$DEVICE-$PORT_ARCH" \
+                --no-fix-version \
+                --output-dir "$ANDROID_ROOT/droid-local-repo/$DEVICE/droid-system-r8q" \
+                -s rpm/droid-system-r8q.spec build
+            ls -lh "$ANDROID_ROOT/droid-local-repo/$DEVICE/droid-system-r8q/"
+          '
+
+      - name: 7c. Build droid-config-r8q
+        timeout-minutes: 15
+        run: |
+          export PLATFORM_SDK_ROOT=/srv/sailfishos
+          "$PLATFORM_SDK_ROOT/sdks/sfossdk/sdk-chroot" bash -exo pipefail -c '
+            source "$HOME/.hadk.env"
+            cd "$ANDROID_ROOT"
+            rpm/dhd/helpers/build_packages.sh --configs
+          '
+
+      - name: 7d. Build Hybris middleware (libhybris, pulseaudio, mce, qt5-hwcomposer)
+        timeout-minutes: 30
+        run: |
+          export PLATFORM_SDK_ROOT=/srv/sailfishos
+          "$PLATFORM_SDK_ROOT/sdks/sfossdk/sdk-chroot" bash -exo pipefail -c '
+            source "$HOME/.hadk.env"
+            cd "$ANDROID_ROOT"
+            echo "--- Building middleware: libhybris ---"
+            rpm/dhd/helpers/build_packages.sh --mw="https://github.com/mer-hybris/libhybris"
+
+            # Pre-install pulseaudio so pulseaudio-modules-droid*.spec can resolve %(rpm -q pulseaudio)
+            sdk-assistant --non-interactive maintain "$VENDOR-$DEVICE-$PORT_ARCH" \
+              zypper --non-interactive in pulseaudio pulseaudio-devel
+
+            for mw_repo in \
+              https://github.com/mer-hybris/pulseaudio-modules-droid.git \
+              https://github.com/mer-hybris/pulseaudio-modules-droid-hidl.git \
+              https://github.com/mer-hybris/mce-plugin-libhybris \
+              https://github.com/mer-hybris/qt5-qpa-hwcomposer-plugin
+            do
+              echo "--- Building middleware: $mw_repo ---"
+              rpm/dhd/helpers/build_packages.sh --mw="$mw_repo"
+            done
+          '
+
+      - name: 7e. Build droid-hal-version-r8q
+        timeout-minutes: 10
+        run: |
+          export PLATFORM_SDK_ROOT=/srv/sailfishos
+          "$PLATFORM_SDK_ROOT/sdks/sfossdk/sdk-chroot" bash -exo pipefail -c '
+            source "$HOME/.hadk.env"
+            cd "$ANDROID_ROOT"
+            rpm/dhd/helpers/build_packages.sh --version
+          '
+
+      - name: 7f. Build flashable Sailfish OS 5.0 zip via MIC
+        timeout-minutes: 45
         run: |
           SFOS="${{ inputs.sfos_release }}"
           EXTRA="${{ inputs.extra_name }}"
           export PLATFORM_SDK_ROOT=/srv/sailfishos
-
-          cat <<EOF > "$HOME/run_stage2.sh"
-          #!/bin/bash
-          set -exo pipefail
-          source "\$HOME/.hadk.env"
-          cd "\$ANDROID_ROOT"
-
-          echo "=== 1. Build droid-hal-r8q ==="
-          rpm/dhd/helpers/build_packages.sh --droid-hal
-
-          echo "=== 2. Build droid-system-r8q (Android 14 system/vendor/odm/system_ext + blobs) ==="
-          mkdir -p "\$ANDROID_ROOT/droid-local-repo/\$DEVICE/droid-system-r8q"
-          (
-            cd "\$ANDROID_ROOT/hybris/droid-system-r8q"
-            mb2 -t "\$VENDOR-\$DEVICE-\$PORT_ARCH" \
-                --no-fix-version \
-                --output-dir "\$ANDROID_ROOT/droid-local-repo/\$DEVICE/droid-system-r8q" \
-                -s rpm/droid-system-r8q.spec build
-          )
-          ls -lh "\$ANDROID_ROOT/droid-local-repo/\$DEVICE/droid-system-r8q/"
-
-          echo "=== 3. Build droid-config-r8q ==="
-          rpm/dhd/helpers/build_packages.sh --configs
-
-          echo "=== 4. Build Hybris middleware (non-interactive per repo) ==="
-          # Ensure pulseaudio is installed in target so pulseaudio-modules-droid*.spec
-          # can resolve %(rpm -q --qf '%{version}' pulseaudio) at spec parse time
-          sdk-assistant maintain "\$VENDOR-\$DEVICE-\$PORT_ARCH" zypper --non-interactive in pulseaudio pulseaudio-devel
-          for mw_repo in \
-            https://github.com/mer-hybris/libhybris \
-            https://github.com/mer-hybris/pulseaudio-modules-droid.git \
-            https://github.com/mer-hybris/pulseaudio-modules-droid-hidl.git \
-            https://github.com/mer-hybris/mce-plugin-libhybris \
-            https://github.com/mer-hybris/qt5-qpa-hwcomposer-plugin
-          do
-            echo "--- Building middleware: \$mw_repo ---"
-            rpm/dhd/helpers/build_packages.sh --mw="\$mw_repo"
-          done
-
-          echo "=== 5. Build droid-hal-version-r8q ==="
-          rpm/dhd/helpers/build_packages.sh --version
-
-          echo "=== 6. Build flashable Sailfish OS ${SFOS} zip via MIC ==="
-          export RELEASE="${SFOS}"
-          export EXTRA_NAME="${EXTRA}"
-          rpm/dhd/helpers/build_packages.sh --mic
-
-          echo "=== Generated image files ==="
-          find "\$ANDROID_ROOT" -maxdepth 4 \( -iname '*sailfish*.zip' -o -name 'sfe-*.zip' -o -name 'sfe-*.tar.bz2' \) -exec ls -lh {} +
-          EOF
-          chmod +x "$HOME/run_stage2.sh"
-
-          "$PLATFORM_SDK_ROOT/sdks/sfossdk/sdk-chroot" "$HOME/run_stage2.sh"
+          "$PLATFORM_SDK_ROOT/sdks/sfossdk/sdk-chroot" bash -exo pipefail -c "
+            source \"\$HOME/.hadk.env\"
+            cd \"\$ANDROID_ROOT\"
+            export RELEASE=\"${SFOS}\"
+            export EXTRA_NAME=\"${EXTRA}\"
+            rpm/dhd/helpers/build_packages.sh --mic
+            echo '=== Generated image files ==='
+            find \"\$ANDROID_ROOT\" -maxdepth 4 \( -iname '*sailfish*.zip' -o -name 'sfe-*.zip' -o -name 'sfe-*.tar.bz2' \) -exec ls -lh {} +
+          "
 
       - name: Publish Sailfish OS 5.0 flashable image to GitHub Release (sfos-r8q-latest)
         env:
