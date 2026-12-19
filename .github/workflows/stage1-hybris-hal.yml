@@ -109,11 +109,12 @@ jobs:
           python3 "$GITHUB_WORKSPACE/port-repo/patches/patch_soong_ravenwood.py" build/soong/java/ravenwood.go
           echo "=== 1c. Cap soong_build Go heap at 12 GiB (env -i strips GOMEMLIMIT) ==="
           python3 "$GITHUB_WORKSPACE/port-repo/patches/patch_soong_memlimit.py" build/soong/cmd/soong_build/main.go
-          echo "=== 1d. Skip CTS/VTS compatibility test suite rules in main.mk/definitions.mk/compatibility.mk ==="
+          echo "=== 1d. Skip CTS/VTS compatibility test suite rules & vendorimage recovery patch dep ==="
           python3 "$GITHUB_WORKSPACE/port-repo/patches/patch_kati_license_dup.py" \
             build/make/core/main.mk \
             build/make/core/definitions.mk \
-            build/make/core/tasks/tools/compatibility.mk
+            build/make/core/tasks/tools/compatibility.mk \
+            build/make/core/Makefile
           echo "=== 1e. Align external/libhybris compat/hwc2 composer3 NDK version to Android 14 tree ==="
           COMP3_VER=$(grep -oE 'android\.hardware\.graphics\.composer3-V[0-9]+-ndk' hardware/interfaces/graphics/composer/Android.bp | head -1 || true)
           if [ -n "$COMP3_VER" ] && [ -f external/libhybris/compat/hwc2/Android.mk ]; then
@@ -291,6 +292,14 @@ jobs:
             vndservicemanager
             hwservicemanager
             init.r8q.rc
+            init.vendor.sensors.rc
+            init.vendor.rilchip.rc
+            init.vendor.rilcommon.rc
+            init.qcom.usb.rc
+            init.qcom.usb.sh
+            wifi_qcom.rc
+            wifi_sec.rc
+            wpa_supplicant.conf
             ueventd.qcom.rc
           )
           echo "=== Building ${#HAL_TARGETS[@]} native r8q HAL targets (-j3) ==="

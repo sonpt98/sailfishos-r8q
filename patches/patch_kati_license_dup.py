@@ -36,3 +36,12 @@ test_suite_extra_deps :=
 """
 compat_mk.write_text(compat_stub)
 print("Stubbed CTS/VTS compatibility test suite packaging in", compat_mk)
+
+if len(sys.argv) > 4:
+    import re
+    makefile = pathlib.Path(sys.argv[4])
+    mtext = makefile.read_text()
+    new_mtext, n = re.subn(r'^[ \t]+\$\(RECOVERY_FROM_BOOT_PATCH\)[ \t]*\\\n', '', mtext, flags=re.MULTILINE)
+    assert n > 0, f"RECOVERY_FROM_BOOT_PATCH dep not found in {makefile}"
+    makefile.write_text(new_mtext)
+    print(f"Removed {n} RECOVERY_FROM_BOOT_PATCH dep(s) from {makefile}")
