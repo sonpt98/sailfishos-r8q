@@ -236,6 +236,9 @@ jobs:
 
           # Install HADK tools, tooling, and target inside Platform SDK
           "$PLATFORM_SDK_ROOT/sdks/sfossdk/sdk-chroot" bash -exc "
+            ssu lr || true
+            sudo ssu dr adaptation0 || true
+            sudo zypper --non-interactive mr -d adaptation0 || true
             sudo zypper --non-interactive ref
             sudo zypper --non-interactive in android-tools-hadk kmod createrepo_c zip
             sdk-assistant tooling create -y SailfishOS-${SFOS} \$HOME/sdk-dl/tooling.tar.7z
