@@ -48,7 +48,7 @@ jobs:
           git clone --depth=1 https://github.com/mer-hybris/mer-kernel-check "$HOME/hadk/hybris/mer-kernel-check"
 
           # 2. system/libbase (.cpp needed for simg2img/img2simg on Android >= 13)
-          git clone --depth=1 --branch lineage-21.0 https://github.com/LineageOS/android_system_libbase /tmp/libbase
+          git clone --depth=1 --branch android-14.0.0_r67 https://android.googlesource.com/platform/system/libbase /tmp/libbase
           cp -a /tmp/libbase/. "$HOME/hadk/system/libbase/"
           rm -rf /tmp/libbase
 
