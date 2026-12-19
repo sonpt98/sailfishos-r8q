@@ -163,14 +163,23 @@ jobs:
             ls -lh "$DS_STAGE/$f"
           done
 
-          # Pack merged droid-system-r8q source tarball
+          # Strip mount/mount_all lines in Android init rc files since systemd .mount units handle them
+          for rcdir in "$DS_STAGE/vendor/etc/init" "$DS_STAGE/system/etc/init"; do
+            if [ -d "$rcdir" ]; then
+              find "$rcdir" -name '*.rc' -type f -exec \
+                sed -i -e '/^[[:space:]]*mount[[:space:]]/s/^/# Removed for Sailfish: /' \
+                       -e '/^[[:space:]]*mount_all[[:space:]]/s/^/# Removed for Sailfish: /' {} + 2>/dev/null || true
+            fi
+          done
+
+          # Place merged sparse tree directly in hybris/droid-system-r8q/sparse (avoids tar inside sb2)
           mkdir -p "$HOME/hadk/hybris/droid-system-r8q/rpm"
           cp "$GITHUB_WORKSPACE/port-repo/hybris/droid-system-r8q/rpm/droid-system-r8q.spec" \
              "$HOME/hadk/hybris/droid-system-r8q/rpm/"
-          printf "*.tar\n" > "$HOME/hadk/hybris/droid-system-r8q/.gitignore"
-          tar -cf "$HOME/hadk/hybris/droid-system-r8q/rpm/droid-system-r8q-21.0.tar" -C "$DS_STAGE" .
-          ls -lh "$HOME/hadk/hybris/droid-system-r8q/rpm/droid-system-r8q-21.0.tar"
-          rm -rf "$DS_STAGE"
+          printf "sparse/\n" > "$HOME/hadk/hybris/droid-system-r8q/.gitignore"
+          rm -rf "$HOME/hadk/hybris/droid-system-r8q/sparse"
+          mv "$DS_STAGE" "$HOME/hadk/hybris/droid-system-r8q/sparse"
+          du -sh "$HOME/hadk/hybris/droid-system-r8q/sparse"
           df -h
 
       - name: Assemble HADK device repos (droid-hal, droid-configs, droid-hal-version)
