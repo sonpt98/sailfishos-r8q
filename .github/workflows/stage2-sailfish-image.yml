@@ -6,7 +6,7 @@ on:
       sfos_release:
         description: "Sailfish OS release version"
         type: string
-        default: "5.0.0.62"
+        default: "5.1.0.11"
       extra_name:
         description: "Image extra tag (no dots allowed)"
         type: string
@@ -252,7 +252,7 @@ jobs:
             )
           done
 
-      - name: Setup Jolla Sailfish OS Platform SDK & Target (5.0.0.62 aarch64)
+      - name: Setup Jolla Sailfish OS Platform SDK & Target (${{ inputs.sfos_release }} aarch64)
         run: |
           SFOS="${{ inputs.sfos_release }}"
           export PLATFORM_SDK_ROOT=/srv/sailfishos
