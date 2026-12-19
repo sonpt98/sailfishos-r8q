@@ -297,7 +297,7 @@ jobs:
             source "$HOME/.hadk.env"
             cd "$ANDROID_ROOT"
             rpm/dhd/helpers/build_packages.sh --droid-hal
-            ls -lh "$ANDROID_ROOT/droid-local-repo/$DEVICE/droid-hal-$DEVICE/"
+            ls -lh "$ANDROID_ROOT/droid-local-repo/$DEVICE/"
           '
 
       - name: 7b. Build droid-system-r8q (Android 14 system/vendor/odm/system_ext + blobs)
