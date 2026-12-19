@@ -306,13 +306,13 @@ jobs:
           export PLATFORM_SDK_ROOT=/srv/sailfishos
           "$PLATFORM_SDK_ROOT/sdks/sfossdk/sdk-chroot" bash -exo pipefail -c '
             source "$HOME/.hadk.env"
-            mkdir -p "$ANDROID_ROOT/droid-local-repo/$DEVICE/droid-system-r8q"
+            mkdir -p "$ANDROID_ROOT/droid-local-repo/$DEVICE"
             cd "$ANDROID_ROOT/hybris/droid-system-r8q"
             mb2 -t "$VENDOR-$DEVICE-$PORT_ARCH" \
                 --no-fix-version \
-                --output-dir "$ANDROID_ROOT/droid-local-repo/$DEVICE/droid-system-r8q" \
+                --output-dir "$ANDROID_ROOT/droid-local-repo/$DEVICE" \
                 -s rpm/droid-system-r8q.spec build
-            ls -lh "$ANDROID_ROOT/droid-local-repo/$DEVICE/droid-system-r8q/"
+            ls -lh "$ANDROID_ROOT/droid-local-repo/$DEVICE/droid-system-r8q"*.rpm
           '
 
       - name: 7c. Build droid-config-r8q
@@ -357,10 +357,24 @@ jobs:
           "$PLATFORM_SDK_ROOT/sdks/sfossdk/sdk-chroot" bash -exo pipefail -c '
             source "$HOME/.hadk.env"
             cd "$ANDROID_ROOT"
-            rpm/dhd/helpers/build_packages.sh --version
+            # Pre-install BuildRequires with --force-resolution so default -mer config packages
+            # (pulseaudio/ohm/bluez5/mesa) are replaced cleanly instead of failing mb2 zypper in
+            sdk-assistant --non-interactive maintain "$VENDOR-$DEVICE-$PORT_ARCH" \
+              zypper --non-interactive --plus-repo "$ANDROID_ROOT/droid-local-repo/$DEVICE" \
+              in --allow-unsigned-rpm --force-resolution \
+              droid-hal-r8q droid-hal-r8q-kernel \
+              droid-config-r8q droid-config-r8q-sailfish \
+              droid-config-r8q-preinit-plugin droid-config-r8q-pulseaudio-settings \
+              libhybris mce-plugin-libhybris pulseaudio-modules-droid \
+              qt5-qpa-hwcomposer-plugin qtscenegraph-adaptation \
+              hybris-libsensorfw-qt5 ngfd-plugin-native-vibrator
+            rpm/dhd/helpers/build_packages.sh --version || {
+              cat "$ANDROID_ROOT/hybris/droid-hal-version-r8q.log" 2>/dev/null || true
+              exit 1
+            }
           '
 
-      - name: 7f. Build flashable Sailfish OS 5.0 zip via MIC
+      - name: 7f. Build flashable Sailfish OS ${{ inputs.sfos_release }} zip via MIC
         timeout-minutes: 45
         run: |
           SFOS="${{ inputs.sfos_release }}"
@@ -376,7 +390,7 @@ jobs:
             find \"\$ANDROID_ROOT\" -maxdepth 4 \( -iname '*sailfish*.zip' -o -name 'sfe-*.zip' -o -name 'sfe-*.tar.bz2' \) -exec ls -lh {} +
           "
 
-      - name: Publish Sailfish OS 5.0 flashable image to GitHub Release (sfos-r8q-latest)
+      - name: Publish Sailfish OS ${{ inputs.sfos_release }} flashable image to GitHub Release (sfos-r8q-latest)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
