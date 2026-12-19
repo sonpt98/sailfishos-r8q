@@ -76,6 +76,39 @@ jobs:
           cp -a /tmp/abuild/tools/fs_config "$HOME/hadk/build/make/tools/"
           rm -rf /tmp/abuild
 
+          # 6. hardware/libhardware (include_all & include_vendor targets for include/hardware/*.h symlinks!)
+          git clone --depth=1 --branch lineage-21.0 https://github.com/LineageOS/android_hardware_libhardware /tmp/libhardware
+          for d in include include_all include_vendor; do
+            [ -d "/tmp/libhardware/$d" ] && cp -a "/tmp/libhardware/$d" "$HOME/hadk/hardware/libhardware/"
+          done
+          rm -rf /tmp/libhardware
+
+          # 7. frameworks/native libs/{ui,gui,binder}/include (symlink targets for frameworks/native/include)
+          git clone --depth=1 --branch lineage-21.0 --filter=blob:none --sparse https://github.com/LineageOS/android_frameworks_native /tmp/fwnative
+          git -C /tmp/fwnative sparse-checkout set libs/ui/include libs/gui/include libs/binder/include
+          for d in libs/ui/include libs/gui/include libs/binder/include; do
+            if [ -d "/tmp/fwnative/$d" ]; then
+              mkdir -p "$HOME/hadk/frameworks/native/$(dirname "$d")"
+              cp -a "/tmp/fwnative/$d" "$HOME/hadk/frameworks/native/$d"
+            fi
+          done
+          rm -rf /tmp/fwnative
+
+          # Sanity check critical headers resolve (no dangling symlinks)
+          for hdr in \
+            hardware/libhardware/include/hardware/hardware.h \
+            hardware/libhardware/include/hardware/hwcomposer2.h \
+            hardware/libhardware/include/hardware/gralloc1.h \
+            system/core/include/cutils/properties.h \
+            system/core/include/system/window.h \
+            system/core/include/private/android_filesystem_config.h \
+            system/core/libsync/include/sync/sync.h \
+            bionic/libc/private/bionic_asm.h
+          do
+            test -f "$HOME/hadk/$hdr" || { echo "MISSING HEADER: $hdr"; exit 1; }
+          done
+          echo "All critical Android 14 headers verified!"
+
           echo "=== Merging TheMuppets proprietary blobs + Stage 1 HALs into droid-system-r8q ==="
           DS_STAGE=/tmp/ds-merge
           rm -rf "$DS_STAGE"
