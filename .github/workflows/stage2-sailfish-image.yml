@@ -100,7 +100,8 @@ jobs:
             hardware/libhardware/include/hardware/hwcomposer2.h \
             hardware/libhardware/include/hardware/gralloc1.h \
             system/core/include/cutils/properties.h \
-            system/core/include/system/window.h \
+            system/core/include/system/graphics.h \
+            frameworks/native/libs/nativewindow/include/system/window.h \
             system/core/include/private/android_filesystem_config.h \
             system/core/libsync/include/sync/sync.h \
             bionic/libc/private/bionic_asm.h
