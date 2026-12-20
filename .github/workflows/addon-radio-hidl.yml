@@ -1,4 +1,4 @@
-name: Addon - Build Android 14 ICU (com.android.i18n) libs (r8q)
+name: Addon - Build Android 14 Camera Thermal & Extra HIDL libs (r8q)
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ permissions:
   contents: write
 
 jobs:
-  build-icu-i18n:
+  build-cam-extra:
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     steps:
@@ -69,7 +69,7 @@ jobs:
           sudo mkswap /swapfile
           sudo swapon -p 10 /swapfile
 
-      - name: Apply patches & build com.android.i18n / ARM64 ICU shared libraries
+      - name: Apply patches & build Camera thermal/sensor/BT ARM64 shared libraries
         run: |
           cd "$ANDROID_ROOT"
           bash hybris-patches/apply-patches.sh
@@ -91,91 +91,73 @@ jobs:
           lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
           PROD="$OUT_DIR/target/product/r8q"
 
-          echo "=== Step 1: Try building com.android.i18n flattened APEX directly ==="
-          if m -j3 com.android.i18n; then
-            echo "com.android.i18n APEX built cleanly!"
-          else
-            echo "WARN: com.android.i18n failed; discovering exact ARM64 ninja targets for ICU..."
-            TARGETS=()
-            for lib in libandroidicu.so libicuuc.so libicui18n.so libicu.so; do
-              T=$(grep -oE "build [^:]+android_arm64_armv8-a_shared_com\.android\.i18n[^: ]*/${lib}:" "$OUT_DIR/soong/build.lineage_r8q.ninja" | sed 's/^build //; s/:$//' | grep -v '/unstripped/' | grep -v 'stubs' | head -n 1 || true)
-              if [ -z "$T" ]; then
-                T=$(grep -oE "build [^:]+android_arm64_armv8-a_shared[^: ]*/${lib}:" "$OUT_DIR/soong/build.lineage_r8q.ninja" | sed 's/^build //; s/:$//' | grep -v '/unstripped/' | grep -v 'stubs' | head -n 1 || true)
-              fi
-              echo "Discovered target for $lib -> $T"
-              if [ -n "$T" ]; then
-                TARGETS+=("$T")
-              fi
-            done
-            if [ "${#TARGETS[@]}" -eq 0 ]; then
-              echo "ERROR: No ARM64 ICU targets found in ninja!"
-              grep -E "lib(android)?icu(uc|i18n)?\.so:" "$OUT_DIR/soong/build.lineage_r8q.ninja" | head -n 40
-              exit 1
-            fi
-            m -j3 "${TARGETS[@]}"
-          fi
+          echo "=== Generate ninja files via m nothing ==="
+          m nothing
 
-      - name: Package & upload r8q-icu-android14.tar.gz to addon-latest release
+          LIBS=(
+            android.hardware.thermal@1.0.so
+            android.hardware.thermal@2.0.so
+            libshim_sensorndkbridge.so
+            android.frameworks.cameraservice.service@2.0.so
+            android.frameworks.cameraservice.service@2.1.so
+            android.hardware.bluetooth@1.0.so
+            android.hidl.base@1.0.so
+            libqti_vndfwk_detect.so
+            libavservices_minijail.so
+            libcodec2_hidl@1.0.so
+            libcodec2_vndk.so
+          )
+          TARGETS=()
+          for lib in "${LIBS[@]}"; do
+            T=$(grep -oE "build [^: ]*android_arm64_armv8-a_vendor_shared[^: ]*/${lib}:" "$OUT_DIR/soong/build.lineage_r8q.ninja" | sed 's/^build //; s/:$//' | grep -v '/unstripped/' | grep -v 'stubs' | head -n 1 || true)
+            if [ -z "$T" ]; then
+              T=$(grep -oE "build [^: ]*android_arm64_armv8-a_shared[^: ]*/${lib}:" "$OUT_DIR/soong/build.lineage_r8q.ninja" | sed 's/^build //; s/:$//' | grep -v '/unstripped/' | grep -v 'stubs' | head -n 1 || true)
+            fi
+            echo "Target for $lib -> $T"
+            if [ -n "$T" ]; then
+              TARGETS+=("$T")
+            fi
+          done
+          echo "=== Building ${#TARGETS[@]} exact ARM64 shared library targets (-j3) ==="
+          m -j3 "${TARGETS[@]}"
+
+      - name: Package & upload r8q-cam-thermal-extra.tar.gz to addon-latest release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          PROD="$OUT_DIR/target/product/r8q"
-          STG=/tmp/icu-stage
+          STG=/tmp/cam-extra-stage
           rm -rf "$STG"
-          mkdir -p \
-            "$STG/system/lib64" \
-            "$STG/usr/libexec/droid-hybris/system/lib64" \
-            "$STG/apex/com.android.i18n/lib64" \
-            "$STG/apex/com.android.i18n/etc/icu"
+          mkdir -p "$STG/system/lib64" "$STG/usr/libexec/droid-hybris/system/lib64" "$STG/vendor/lib64"
 
-          # If flattened com.android.i18n APEX exists, copy the whole directory first
-          if [ -d "$PROD/system/apex/com.android.i18n" ]; then
-            echo "=== Found flattened APEX at $PROD/system/apex/com.android.i18n ==="
-            cp -a "$PROD/system/apex/com.android.i18n/." "$STG/apex/com.android.i18n/"
-          fi
-
-          # Locate real (non-stub) ARM64 shared libraries and place them in all linker paths
-          for name in libandroidicu.so libicuuc.so libicui18n.so libicu.so; do
-            src=""
-            if [ -f "$PROD/system/apex/com.android.i18n/lib64/$name" ]; then
-              src="$PROD/system/apex/com.android.i18n/lib64/$name"
+          for name in \
+            android.hardware.thermal@1.0.so \
+            android.hardware.thermal@2.0.so \
+            libshim_sensorndkbridge.so \
+            android.frameworks.cameraservice.service@2.0.so \
+            android.frameworks.cameraservice.service@2.1.so \
+            android.hardware.bluetooth@1.0.so \
+            android.hidl.base@1.0.so \
+            libqti_vndfwk_detect.so \
+            libavservices_minijail.so \
+            libcodec2_hidl@1.0.so \
+            libcodec2_vndk.so; do
+            src=$(find "$OUT_DIR/soong/.intermediates" -path "*android_arm64_armv8-a*shared*" ! -path "*stubs*" ! -path "*unstripped*" -name "$name" ! -name "*.toc" 2>/dev/null | head -n 1 || true)
+            if [ -n "$src" ] && [ -f "$src" ]; then
+              ls -lh "$src"
+              cp -av "$src" "$STG/vendor/lib64/$name"
+              cp -av "$src" "$STG/system/lib64/$name"
+              cp -av "$src" "$STG/usr/libexec/droid-hybris/system/lib64/$name"
+            else
+              echo "WARN: $name not built"
             fi
-            if [ -z "$src" ]; then
-              src=$(find "$OUT_DIR/soong/.intermediates/external/icu" -path "*android_arm64_armv8-a_shared_com.android.i18n*" ! -path "*stubs*" ! -path "*unstripped*" -name "$name" 2>/dev/null | head -n 1 || true)
-            fi
-            if [ -z "$src" ]; then
-              src=$(find "$OUT_DIR/soong/.intermediates/external/icu" -path "*android_arm64_armv8-a_shared*" ! -path "*stubs*" ! -path "*unstripped*" -name "$name" 2>/dev/null | head -n 1 || true)
-            fi
-            if [ -z "$src" ] && [ -f "$PROD/system/lib64/$name" ]; then
-              src="$PROD/system/lib64/$name"
-            fi
-            if [ -z "$src" ]; then
-              src=$(find "$OUT_DIR" -path "*arm64*" ! -path "*stubs*" ! -path "*unstripped*" -name "$name" ! -name "*.toc" 2>/dev/null | head -n 1 || true)
-            fi
-            echo "=== Packaging $name from: $src ==="
-            if [ -z "$src" ] || [ ! -f "$src" ]; then
-              echo "ERROR: Could not find real ARM64 $name!"
-              find "$OUT_DIR" -name "$name" -exec ls -lh {} \; | head -n 30
-              exit 1
-            fi
-            ls -lh "$src"
-            file "$src"
-            readelf -d "$src" | grep NEEDED || true
-            cp -av "$src" "$STG/apex/com.android.i18n/lib64/$name"
-            cp -av "$src" "$STG/system/lib64/$name"
-            cp -av "$src" "$STG/usr/libexec/droid-hybris/system/lib64/$name"
           done
 
-          # Ensure ICU .dat data file is included
-          if ! ls "$STG/apex/com.android.i18n/etc/icu/"icudt*.dat >/dev/null 2>&1; then
-            ICUDAT=$(find "$ANDROID_ROOT/external/icu" -name "icudt*.dat" | head -n 1 || true)
-            if [ -n "$ICUDAT" ] && [ -f "$ICUDAT" ]; then
-              cp -av "$ICUDAT" "$STG/apex/com.android.i18n/etc/icu/"
-            fi
-          fi
-          ls -lh "$STG/apex/com.android.i18n/etc/icu/" || true
+          # Verify the 3 critical Camera libs were packaged
+          for req in android.hardware.thermal@1.0.so android.hardware.thermal@2.0.so libshim_sensorndkbridge.so; do
+            test -f "$STG/vendor/lib64/$req"
+          done
 
-          tar -czf /tmp/r8q-icu-android14.tar.gz -C "$STG" .
-          ls -lh /tmp/r8q-icu-android14.tar.gz
+          tar -czf /tmp/r8q-cam-thermal-extra.tar.gz -C "$STG" .
+          ls -lh /tmp/r8q-cam-thermal-extra.tar.gz
           cd "$GITHUB_WORKSPACE/port-repo"
-          gh release upload addon-latest /tmp/r8q-icu-android14.tar.gz --clobber
+          gh release upload addon-latest /tmp/r8q-cam-thermal-extra.tar.gz --clobber
