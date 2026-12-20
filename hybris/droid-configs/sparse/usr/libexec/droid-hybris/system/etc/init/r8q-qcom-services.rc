@@ -1,0 +1,35 @@
+on post-fs-data
+    symlink /usr/libexec/droid-hybris/system/apex/com.android.i18n /apex/com.android.i18n
+    mkdir /data/vendor/camera 0775 cameraserver camera
+    mkdir /data/vendor/qcam 0775 cameraserver camera
+
+service irsc_util /vendor/bin/irsc_util "/vendor/etc/sec_config"
+    class core
+    user root
+    oneshot
+
+service vendor.qrtr-ns /vendor/bin/qrtr-ns -f
+    class core
+    user root
+    group root system
+    capabilities NET_BIND_SERVICE
+
+service vendor.pd_mapper /vendor/bin/pd-mapper
+    class core
+    user system
+    group system
+
+service vendor.per_mgr /vendor/bin/pm-service
+    class core
+    user system
+    group system
+    ioprio rt 4
+
+service vendor.per_proxy /vendor/bin/pm-proxy
+    class core
+    user system
+    group system
+
+service vendor.mdm_helper /vendor/bin/mdm_helper
+    class core
+    group system wakelock shell radio

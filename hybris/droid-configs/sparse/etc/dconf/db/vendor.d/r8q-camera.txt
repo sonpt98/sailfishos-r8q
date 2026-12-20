@@ -1,0 +1,2 @@
+[apps/jolla-camera]
+backCameraLabels=['1.0', '0.5', '3.0']
