@@ -90,41 +90,17 @@ jobs:
           source build/envsetup.sh
           lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
           PROD="$OUT_DIR/target/product/r8q"
-
-          echo "=== Generate ninja files via m nothing ==="
-          m nothing
-
-          LIBS=(
-            android.hardware.thermal@1.0.so
-            android.hardware.thermal@2.0.so
-            libshim_sensorndkbridge.so
-            android.frameworks.cameraservice.service@2.0.so
-            android.frameworks.cameraservice.service@2.1.so
-            android.hardware.bluetooth@1.0.so
-            android.hidl.base@1.0.so
-            libqti_vndfwk_detect.so
-            libavservices_minijail.so
-            libcodec2_hidl@1.0.so
-            libcodec2_vndk.so
-          )
-          TARGETS=()
-          for lib in "${LIBS[@]}"; do
-            T=$(grep -oE "build [^: ]*android_arm64_armv8-a_vendor_shared[^: ]*/${lib}:" "$OUT_DIR/soong/build.lineage_r8q.ninja" | sed 's/^build //; s/:$//' | grep -v '/unstripped/' | grep -v 'stubs' | head -n 1 || true)
-            if [ -z "$T" ]; then
-              T=$(grep -oE "build [^: ]*android_arm64_armv8-a_shared[^: ]*/${lib}:" "$OUT_DIR/soong/build.lineage_r8q.ninja" | sed 's/^build //; s/:$//' | grep -v '/unstripped/' | grep -v 'stubs' | head -n 1 || true)
-            fi
-            echo "Target for $lib -> $T"
-            if [ -n "$T" ]; then
-              TARGETS+=("$T")
-            fi
-          done
-          echo "=== Building ${#TARGETS[@]} exact ARM64 shared library targets (-j3) ==="
-          m -j3 "${TARGETS[@]}"
+          echo "=== Building exact 3 Camera modules (-j3, no m nothing overhead) ==="
+          m -j3 \
+            android.hardware.thermal@1.0 \
+            android.hardware.thermal@2.0 \
+            libshim_sensorndkbridge
 
       - name: Package & upload r8q-cam-thermal-extra.tar.gz to addon-latest release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          PROD="$OUT_DIR/target/product/r8q"
           STG=/tmp/cam-extra-stage
           rm -rf "$STG"
           mkdir -p "$STG/system/lib64" "$STG/usr/libexec/droid-hybris/system/lib64" "$STG/vendor/lib64"
@@ -132,29 +108,20 @@ jobs:
           for name in \
             android.hardware.thermal@1.0.so \
             android.hardware.thermal@2.0.so \
-            libshim_sensorndkbridge.so \
-            android.frameworks.cameraservice.service@2.0.so \
-            android.frameworks.cameraservice.service@2.1.so \
-            android.hardware.bluetooth@1.0.so \
-            android.hidl.base@1.0.so \
-            libqti_vndfwk_detect.so \
-            libavservices_minijail.so \
-            libcodec2_hidl@1.0.so \
-            libcodec2_vndk.so; do
-            src=$(find "$OUT_DIR/soong/.intermediates" -path "*android_arm64_armv8-a*shared*" ! -path "*stubs*" ! -path "*unstripped*" -name "$name" ! -name "*.toc" 2>/dev/null | head -n 1 || true)
-            if [ -n "$src" ] && [ -f "$src" ]; then
-              ls -lh "$src"
-              cp -av "$src" "$STG/vendor/lib64/$name"
-              cp -av "$src" "$STG/system/lib64/$name"
-              cp -av "$src" "$STG/usr/libexec/droid-hybris/system/lib64/$name"
-            else
-              echo "WARN: $name not built"
+            libshim_sensorndkbridge.so; do
+            src=""
+            for cand in "$PROD/vendor/lib64/$name" "$PROD/system/lib64/$name"; do
+              [ -f "$cand" ] && src="$cand" && break
+            done
+            if [ -z "$src" ]; then
+              src=$(find "$OUT_DIR/soong/.intermediates" -path "*android_arm64_armv8-a*shared*" ! -path "*stubs*" ! -path "*unstripped*" -name "$name" ! -name "*.toc" 2>/dev/null | head -n 1 || true)
             fi
-          done
-
-          # Verify the 3 critical Camera libs were packaged
-          for req in android.hardware.thermal@1.0.so android.hardware.thermal@2.0.so libshim_sensorndkbridge.so; do
-            test -f "$STG/vendor/lib64/$req"
+            echo "Packaging $name -> $src"
+            test -n "$src" && test -f "$src"
+            ls -lh "$src"
+            cp -av "$src" "$STG/vendor/lib64/$name"
+            cp -av "$src" "$STG/system/lib64/$name"
+            cp -av "$src" "$STG/usr/libexec/droid-hybris/system/lib64/$name"
           done
 
           tar -czf /tmp/r8q-cam-thermal-extra.tar.gz -C "$STG" .
