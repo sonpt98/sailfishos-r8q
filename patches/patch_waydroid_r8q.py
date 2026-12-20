@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply r8q Sailfish OS 5.1 Waydroid compatibility patches (MAINLINE + isolated binderfs)."""
+"""Apply r8q Sailfish OS 5.1 Waydroid compatibility patches (HALIUM_13 Adreno 650 + isolated binderfs)."""
 import os
 import shutil
 
@@ -37,7 +37,23 @@ if os.path.isfile(images_path):
             i += 1
         open(images_path, "w").write("".join(out))
 
-# 3. waydroid-net.sh: ignore missing xt_CHECKSUM kernel target on Android 4.19 kernel
+# 3. lxc.py: mount filtered /var/lib/waydroid/vendor_extra_clean when available (prevents Android 14 VNDK libs shadowing HALIUM_13)
+lxc_path = "/usr/lib/waydroid/tools/helpers/lxc.py"
+if os.path.isfile(lxc_path):
+    if not os.path.exists(lxc_path + ".orig"):
+        shutil.copy2(lxc_path, lxc_path + ".orig")
+    s = open(lxc_path).read()
+    old = '        make_entry("/vendor", "vendor_extra", options="rbind,optional 0 0")'
+    new = (
+        '        v_src = "/var/lib/waydroid/vendor_extra_clean" '
+        'if os.path.isdir("/var/lib/waydroid/vendor_extra_clean/lib64") else "/vendor"\n'
+        '        make_entry(v_src, "vendor_extra", options="rbind,optional 0 0")'
+    )
+    if new not in s and old in s:
+        s = s.replace(old, new)
+        open(lxc_path, "w").write(s)
+
+# 4. waydroid-net.sh: ignore missing xt_CHECKSUM kernel target on Android 4.19 kernel
 net_path = "/usr/lib/waydroid/data/scripts/waydroid-net.sh"
 if os.path.isfile(net_path):
     if not os.path.exists(net_path + ".orig"):
@@ -50,7 +66,7 @@ if os.path.isfile(net_path):
         lines.append(line)
     open(net_path, "w").write("".join(lines))
 
-# 4. gbinder config: Android 13 (LineageOS 20.0) uses aidl4 ServiceManager
+# 5. gbinder config: Android 13 (LineageOS 20.0) uses aidl4 ServiceManager
 gbinder_path = "/etc/gbinder.d/anbox-hybris.conf"
 os.makedirs(os.path.dirname(gbinder_path), exist_ok=True)
 open(gbinder_path, "w").write(
@@ -63,4 +79,12 @@ open(gbinder_path, "w").write(
     "/dev/vndpuddlejumper = aidl4\n"
     "/dev/hwpuddlejumper = hidl\n"
 )
-print("Applied all r8q Waydroid patches successfully.")
+
+# 6. Hide duplicate direct-Lipstick waydroid.desktop (use waydroid-runner.desktop for working touch)
+wd_desktop = "/usr/share/applications/waydroid.desktop"
+if os.path.isfile(wd_desktop):
+    txt = open(wd_desktop).read()
+    if "NoDisplay=true" not in txt:
+        open(wd_desktop, "a").write("\nNoDisplay=true\n")
+
+print("Applied all r8q Waydroid Adreno 650 patches successfully.")

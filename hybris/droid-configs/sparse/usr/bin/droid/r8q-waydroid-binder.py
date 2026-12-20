@@ -2,6 +2,7 @@
 import fcntl
 import os
 import struct
+import subprocess
 
 BINDERFS = "/dev/binderfs"
 NODES = ("puddlejumper", "vndpuddlejumper", "hwpuddlejumper")
@@ -30,4 +31,15 @@ with open(ctrl_path, "rb") as fd:
             os.unlink(link_path)
         os.symlink(dev_node, link_path)
 
-print("Allocated isolated Waydroid binder nodes:", ", ".join("/dev/" + n for n in NODES))
+# Mount clean read-only /vendor overlay (hides colliding Android 14 VNDK libs from HALIUM_13)
+wo = "/var/lib/waydroid/vendor_whiteouts"
+target = "/var/lib/waydroid/vendor_extra_clean"
+if os.path.isdir(wo):
+    os.makedirs(target, exist_ok=True)
+    if not os.path.ismount(target):
+        subprocess.run(
+            ["mount", "-t", "overlay", "overlay", "-o", f"ro,lowerdir={wo}:/vendor", target],
+            check=False,
+        )
+
+print("Waydroid binderfs & clean vendor_extra ready.")
