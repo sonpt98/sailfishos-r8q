@@ -184,27 +184,27 @@ jobs:
           lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
           renice -n 10 -p $$ >/dev/null 2>&1 || true
 
-          echo "=== Building droidmedia (libdroidmedia, minimediaservice, minisfservice, libminisf) ==="
-          m -j3 libdroidmedia minimediaservice minisfservice libminisf
-
-          echo "=== Building RIL / Radio / System shared libs ==="
-          TARGETS=(
-            android.hardware.radio.deprecated@1.0
-            android.hardware.radio.config@1.0
-            android.hardware.radio.config@1.1
-            android.hardware.radio.config@1.2
-            android.hardware.radio@1.0
-            android.hardware.radio@1.1
-            android.hardware.radio@1.2
-            android.hardware.radio@1.3
-            android.hardware.radio@1.4
+          PROD="$OUT_DIR/target/product/r8q"
+          echo "=== Building ARM64 droidmedia + RIL/Modem Android 14 target libs (single pass, no host/Windows targets) ==="
+          m -j3 \
+            "$PROD/system/lib64/libdroidmedia.so" \
+            "$PROD/system/lib64/libminisf.so" \
+            "$PROD/system/bin/minimediaservice" \
+            "$PROD/system/bin/minisfservice" \
+            "$PROD/system/lib64/libsqlite.so" \
+            "$PROD/system/lib64/libjsoncpp.so" \
+            "$PROD/system/lib64/libnetutils.so" \
+            "$PROD/system/lib64/libGLESv3.so" \
+            android.hardware.radio.deprecated@1.0 \
+            android.hardware.radio.config@1.0 \
+            android.hardware.radio.config@1.1 \
+            android.hardware.radio.config@1.2 \
+            android.hardware.radio@1.0 \
+            android.hardware.radio@1.1 \
+            android.hardware.radio@1.2 \
+            android.hardware.radio@1.3 \
+            android.hardware.radio@1.4 \
             android.hardware.radio@1.5
-            libnetutils
-            libsqlite
-            libjsoncpp
-            libGLESv3
-          )
-          m -j3 "${TARGETS[@]}"
 
       - name: Package droidmedia + transitive libs + RIL libs tarball
         run: |
