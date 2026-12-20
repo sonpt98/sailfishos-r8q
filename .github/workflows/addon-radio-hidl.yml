@@ -1,0 +1,125 @@
+name: Addon - Build Android 14 Radio HIDL 1.1/1.2/1.5 libs (r8q)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-radio-hidl:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout sailfishos-r8q repo
+        uses: actions/checkout@v4
+        with:
+          path: port-repo
+
+      - name: Maximize disk space & install build deps
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /opt/az /opt/pipx /usr/local/.ghcup /usr/share/swift /usr/share/miniconda /usr/local/share/boost /usr/local/share/chromium /usr/local/share/powershell /usr/local/share/vcpkg /usr/local/julia* /usr/share/gradle* /usr/share/maven* /usr/lib/jvm/temurin* /usr/local/lib/node_modules /var/lib/snapd /home/linuxbrew /usr/share/mysql* /usr/share/postgresql* /usr/share/codeql 2>/dev/null || true
+          sudo docker image prune -af 2>/dev/null || true
+          sudo swapoff -a 2>/dev/null || true
+          sudo rm -f /mnt/swapfile 2>/dev/null || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential cpio curl flex g++-multilib gcc-multilib \
+            git git-lfs gnupg gperf lib32ncurses5-dev lib32readline-dev \
+            lib32z1-dev libelf-dev liblz4-tool libncurses5 libncurses5-dev \
+            libssl-dev libxml2 libxml2-utils lzop rsync schedtool \
+            xsltproc zip zlib1g-dev zstd python3 python-is-python3 perl unzip binutils
+          sudo curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+          sudo chmod a+x /usr/local/bin/repo
+          git config --global user.name "Sailfish r8q CI"
+          git config --global user.email "ci@sailfishos-r8q.local"
+          git lfs install --skip-repo
+          ANDROID_ROOT=/home/runner/hadk
+          OUT_DIR=/home/runner/hadk/out
+          sudo mkdir -p "$ANDROID_ROOT" "$OUT_DIR"
+          sudo chown -R "$(id -u):$(id -g)" "$ANDROID_ROOT" "$OUT_DIR"
+          echo "ANDROID_ROOT=$ANDROID_ROOT" >> "$GITHUB_ENV"
+          echo "OUT_DIR=$OUT_DIR" >> "$GITHUB_ENV"
+
+      - name: Sync hybris-21.0 + r8q
+        run: |
+          cd "$ANDROID_ROOT"
+          repo init -u https://github.com/mer-hybris/android.git -b hybris-21.0 \
+            --depth=1 --no-clone-bundle --git-lfs \
+            -g default,-darwin,-cts,-mips,-notdefault
+          mkdir -p .repo/local_manifests
+          cp "$GITHUB_WORKSPACE/port-repo/manifest/r8q.xml" .repo/local_manifests/r8q.xml
+          repo sync -c --no-clone-bundle --no-tags --optimized-fetch --prune --force-sync -j8
+          rm -rf .repo
+          find . -maxdepth 5 -name '.git' -type l -delete 2>/dev/null || true
+          for f in hardware/lineage/compat/vndk/v29/arm/*.so hardware/lineage/compat/vndk/v29/arm64/*.so; do
+            if [ -L "$f" ] && [ -e "$f" ]; then
+              cp -L "$f" "${f}.real" && mv -f "${f}.real" "$f"
+            fi
+          done
+          rm -rf prebuilts/vndk/v29 2>/dev/null || true
+          if sudo modprobe zram 2>/dev/null && [ -e /sys/block/zram0/disksize ]; then
+            echo zstd | sudo tee /sys/block/zram0/comp_algorithm >/dev/null 2>&1 || true
+            echo 8G | sudo tee /sys/block/zram0/disksize >/dev/null
+            sudo mkswap /dev/zram0
+            sudo swapon -p 100 /dev/zram0
+          fi
+          sudo fallocate -l 12G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon -p 10 /swapfile
+
+      - name: Apply patches & build radio HIDL ARM64 shared libraries
+        run: |
+          cd "$ANDROID_ROOT"
+          bash hybris-patches/apply-patches.sh
+          python3 "$GITHUB_WORKSPACE/port-repo/patches/patch_soong_ravenwood.py" build/soong/java/ravenwood.go
+          python3 "$GITHUB_WORKSPACE/port-repo/patches/patch_soong_memlimit.py" build/soong/cmd/soong_build/main.go
+          python3 "$GITHUB_WORKSPACE/port-repo/patches/patch_kati_license_dup.py" \
+            build/make/core/main.mk \
+            build/make/core/definitions.mk \
+            build/make/core/tasks/tools/compatibility.mk \
+            build/make/core/Makefile
+
+          export OUT_DIR="$OUT_DIR"
+          export USE_CCACHE=0
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export SKIP_ABI_CHECKS=true
+          export _JAVA_OPTIONS="-Xmx4g"
+          set +u
+          source build/envsetup.sh
+          lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
+          PROD="$OUT_DIR/target/product/r8q"
+
+          m -j3 \
+            "$PROD/obj/SHARED_LIBRARIES/android.hardware.radio.config@1.1_intermediates/android.hardware.radio.config@1.1.so" \
+            "$PROD/obj/SHARED_LIBRARIES/android.hardware.radio.config@1.2_intermediates/android.hardware.radio.config@1.2.so" \
+            "$PROD/obj/SHARED_LIBRARIES/android.hardware.radio@1.5_intermediates/android.hardware.radio@1.5.so" \
+            "$PROD/obj/SHARED_LIBRARIES/android.hardware.radio@1.6_intermediates/android.hardware.radio@1.6.so"
+
+      - name: Package & upload to addon-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PROD="$OUT_DIR/target/product/r8q"
+          STG=/tmp/radio-stage
+          mkdir -p "$STG/system/lib64" "$STG/vendor/lib64"
+          for name in \
+            android.hardware.radio.config@1.1.so \
+            android.hardware.radio.config@1.2.so \
+            android.hardware.radio@1.5.so \
+            android.hardware.radio@1.6.so
+          do
+            base="${name%.so}"
+            src="$PROD/obj/SHARED_LIBRARIES/${base}_intermediates/${name}"
+            if [ ! -f "$src" ]; then
+              src=$(find "$OUT_DIR" -path "*arm64*shared*" -name "$name" ! -name "*.toc" | head -n 1)
+            fi
+            ls -lh "$src"
+            cp -av "$src" "$STG/system/lib64/$name"
+            cp -av "$src" "$STG/vendor/lib64/$name"
+          done
+          tar -czf /tmp/r8q-radio-hidl-extra.tar.gz -C "$STG" .
+          ls -lh /tmp/r8q-radio-hidl-extra.tar.gz
+          cd "$GITHUB_WORKSPACE/port-repo"
+          gh release upload addon-latest /tmp/r8q-radio-hidl-extra.tar.gz --clobber
