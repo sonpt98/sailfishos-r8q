@@ -1,0 +1,282 @@
+name: Addon - Build Camera (droidmedia + gst-droid) & SIM/RIL libs (r8q)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-sfos-gst-droid:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - name: Install host deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl p7zip-full bzip2 tar git
+
+      - name: Setup Jolla Sailfish OS 5.1.0.11 aarch64 SDK
+        run: |
+          SFOS="5.1.0.11"
+          export PLATFORM_SDK_ROOT=/srv/sailfishos
+          sudo mkdir -p "$PLATFORM_SDK_ROOT/sdks/sfossdk"
+          mkdir -p "$HOME/sdk-dl"
+          curl -fSL -o "$HOME/sdk-dl/sfossdk.tar.bz2" \
+            https://releases.sailfishos.org/sdk/installers/latest/Jolla-latest-SailfishOS_Platform_SDK_Chroot-i486.tar.bz2
+          sudo tar --numeric-owner -xjf "$HOME/sdk-dl/sfossdk.tar.bz2" -C "$PLATFORM_SDK_ROOT/sdks/sfossdk"
+          rm -f "$HOME/sdk-dl/sfossdk.tar.bz2"
+          curl -fSL -o "$HOME/sdk-dl/tooling.tar.7z" \
+            "https://releases.sailfishos.org/sdk/targets/Sailfish_OS-${SFOS}-Sailfish_SDK_Tooling-i486.tar.7z"
+          curl -fSL -o "$HOME/sdk-dl/target.tar.7z" \
+            "https://releases.sailfishos.org/sdk/targets/Sailfish_OS-${SFOS}-Sailfish_SDK_Target-aarch64.tar.7z"
+          "$PLATFORM_SDK_ROOT/sdks/sfossdk/sdk-chroot" bash -exc "
+            sudo ssu dr adaptation0 || true
+            sudo zypper --non-interactive mr -d adaptation0 || true
+            sudo zypper --non-interactive ref
+            sdk-assistant tooling create -y SailfishOS-${SFOS} \$HOME/sdk-dl/tooling.tar.7z
+            sdk-assistant target create -y --tooling SailfishOS-${SFOS} samsung-r8q-aarch64 \$HOME/sdk-dl/target.tar.7z
+          "
+          rm -rf "$HOME/sdk-dl"
+
+      - name: Build droidmedia-devel, droidmedia-flashlight, and gstreamer1.0-droid RPMs
+        run: |
+          export PLATFORM_SDK_ROOT=/srv/sailfishos
+          mkdir -p "$HOME/addon-src" "$HOME/addon-rpms"
+          git clone --depth=1 https://github.com/sailfishos/droidmedia "$HOME/addon-src/droidmedia"
+          git clone --depth=1 https://github.com/sailfishos/gst-droid "$HOME/addon-src/gst-droid"
+
+          # Bump droidmedia-devel version to satisfy gst-droid >= 0.20260902.0
+          sed -i 's/^Version:.*/Version:       0.20261220.0/' "$HOME/addon-src/droidmedia/rpm/droidmedia-devel.spec"
+
+          "$PLATFORM_SDK_ROOT/sdks/sfossdk/sdk-chroot" bash -exo pipefail -c '
+            T=samsung-r8q-aarch64
+            sdk-assistant --non-interactive maintain "$T" zypper --non-interactive ref
+            sdk-assistant --non-interactive maintain "$T" zypper --non-interactive in --force-resolution \
+              meson ninja gcc gcc-c++ \
+              "pkgconfig(Qt5Core)" "pkgconfig(Qt5DBus)" "pkgconfig(libresourceqt5)" \
+              "pkgconfig(egl)" "pkgconfig(gstreamer-1.0)" "pkgconfig(gstreamer-base-1.0)" \
+              "pkgconfig(gstreamer-plugins-base-1.0)" "pkgconfig(gstreamer-video-1.0)" \
+              "pkgconfig(gstreamer-plugins-bad-1.0)" "pkgconfig(gstreamer-tag-1.0)" \
+              "pkgconfig(nemo-gstreamer-interfaces-1.0)" "pkgconfig(libexif)"
+
+            cd "$HOME/addon-src/droidmedia"
+            mb2 -t "$T" --no-fix-version -s rpm/droidmedia-devel.spec --output-dir "$HOME/addon-rpms" build
+            ls -lh "$HOME/addon-rpms/"
+
+            sdk-assistant --non-interactive maintain "$T" zypper --non-interactive --no-gpg-checks in --force-resolution \
+              "$HOME/addon-rpms"/droidmedia-devel-*.aarch64.rpm
+
+            cd "$HOME/addon-src/gst-droid"
+            mb2 -t "$T" --no-fix-version -s rpm/gst-droid.spec --output-dir "$HOME/addon-rpms" build
+            ls -lh "$HOME/addon-rpms/"
+          '
+          mkdir -p "$GITHUB_WORKSPACE/sfos-rpms"
+          cp -v "$HOME/addon-rpms"/*.rpm "$GITHUB_WORKSPACE/sfos-rpms/"
+
+      - name: Upload Sailfish gst-droid RPMs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sfos-gst-droid-rpms
+          path: sfos-rpms/*.rpm
+
+  build-android14-camera-sim:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout sailfishos-r8q repo
+        uses: actions/checkout@v4
+        with:
+          path: port-repo
+
+      - name: Maximize disk space & configure workspace
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /opt/az /opt/pipx /usr/local/.ghcup /usr/share/swift /usr/share/miniconda /usr/local/share/boost /usr/local/share/chromium /usr/local/share/powershell /usr/local/share/vcpkg /usr/local/julia* /usr/share/gradle* /usr/share/maven* /usr/lib/jvm/temurin* /usr/local/lib/node_modules /var/lib/snapd /home/linuxbrew /usr/share/mysql* /usr/share/postgresql* /usr/share/codeql /usr/local/bin/aliyun /usr/local/bin/azcopy /usr/local/bin/bicep /usr/local/bin/cmake-gui /usr/local/bin/cpack /usr/local/bin/ctest /usr/local/bin/helm /usr/local/bin/hub /usr/local/bin/kubectl /usr/local/bin/minikube /usr/local/bin/packer /usr/local/bin/pulumi* /usr/local/bin/terraform 2>/dev/null || true
+          sudo docker image prune -af 2>/dev/null || true
+          sudo swapoff -a 2>/dev/null || true
+          sudo rm -f /mnt/swapfile 2>/dev/null || true
+          sudo apt-get clean
+          ANDROID_ROOT=/home/runner/hadk
+          OUT_DIR=/home/runner/hadk/out
+          sudo mkdir -p "$ANDROID_ROOT" "$OUT_DIR"
+          sudo chown -R "$(id -u):$(id -g)" "$ANDROID_ROOT" "$OUT_DIR"
+          echo "ANDROID_ROOT=$ANDROID_ROOT" >> "$GITHUB_ENV"
+          echo "OUT_DIR=$OUT_DIR" >> "$GITHUB_ENV"
+          df -h
+
+      - name: Install Android 14 build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential cpio curl flex g++-multilib gcc-multilib \
+            git git-lfs gnupg gperf lib32ncurses5-dev lib32readline-dev \
+            lib32z1-dev libelf-dev liblz4-tool libncurses5 libncurses5-dev \
+            libssl-dev libxml2 libxml2-utils lzop rsync schedtool \
+            xsltproc zip zlib1g-dev zstd python3 python-is-python3 perl unzip binutils
+          sudo curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+          sudo chmod a+x /usr/local/bin/repo
+          git config --global user.name "Sailfish r8q CI"
+          git config --global user.email "ci@sailfishos-r8q.local"
+          git config --global color.ui false
+          git lfs install --skip-repo
+
+      - name: Sync hybris-21.0 + r8q + sailfishos/droidmedia
+        run: |
+          cd "$ANDROID_ROOT"
+          repo init -u https://github.com/mer-hybris/android.git -b hybris-21.0 \
+            --depth=1 --no-clone-bundle --git-lfs \
+            -g default,-darwin,-cts,-mips,-notdefault
+          mkdir -p .repo/local_manifests
+          cp "$GITHUB_WORKSPACE/port-repo/manifest/r8q.xml" .repo/local_manifests/r8q.xml
+          repo sync -c --no-clone-bundle --no-tags --optimized-fetch --prune --force-sync -j8
+          rm -rf .repo
+          find . -maxdepth 5 -name '.git' -type l -delete 2>/dev/null || true
+          for f in hardware/lineage/compat/vndk/v29/arm/*.so hardware/lineage/compat/vndk/v29/arm64/*.so; do
+            if [ -L "$f" ] && [ -e "$f" ]; then
+              cp -L "$f" "${f}.real" && mv -f "${f}.real" "$f"
+            fi
+          done
+          rm -rf prebuilts/vndk/v29 2>/dev/null || true
+
+          # Clone sailfishos/droidmedia into external/droidmedia
+          rm -rf external/droidmedia
+          git clone --depth=1 https://github.com/sailfishos/droidmedia external/droidmedia
+          touch external/droidmedia/env.mk
+
+          if sudo modprobe zram 2>/dev/null && [ -e /sys/block/zram0/disksize ]; then
+            echo zstd | sudo tee /sys/block/zram0/comp_algorithm >/dev/null 2>&1 || true
+            echo 8G | sudo tee /sys/block/zram0/disksize >/dev/null
+            sudo mkswap /dev/zram0
+            sudo swapon -p 100 /dev/zram0
+          fi
+          sudo fallocate -l 12G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon -p 10 /swapfile
+          df -h
+
+      - name: Apply hybris-21.0 patches
+        run: |
+          cd "$ANDROID_ROOT"
+          bash hybris-patches/apply-patches.sh
+          python3 "$GITHUB_WORKSPACE/port-repo/patches/patch_soong_ravenwood.py" build/soong/java/ravenwood.go
+          python3 "$GITHUB_WORKSPACE/port-repo/patches/patch_soong_memlimit.py" build/soong/cmd/soong_build/main.go
+          python3 "$GITHUB_WORKSPACE/port-repo/patches/patch_kati_license_dup.py" \
+            build/make/core/main.mk \
+            build/make/core/definitions.mk \
+            build/make/core/tasks/tools/compatibility.mk \
+            build/make/core/Makefile
+          COMP3_VER=$(grep -oE 'android\.hardware\.graphics\.composer3-V[0-9]+-ndk' hardware/interfaces/graphics/composer/Android.bp | head -1 || true)
+          if [ -n "$COMP3_VER" ] && [ -f external/libhybris/compat/hwc2/Android.mk ]; then
+            sed -i "s/android\.hardware\.graphics\.composer3-V[0-9]\+-ndk/${COMP3_VER}/g" external/libhybris/compat/hwc2/Android.mk
+          fi
+
+      - name: Build droidmedia + RIL/Modem Android 14 shared libraries
+        run: |
+          cd "$ANDROID_ROOT"
+          export OUT_DIR="$OUT_DIR"
+          export USE_CCACHE=0
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export SKIP_ABI_CHECKS=true
+          export _JAVA_OPTIONS="-Xmx4g"
+          set +u
+          source build/envsetup.sh
+          lunch lineage_r8q-ap2a-userdebug || lunch lineage_r8q-userdebug
+          renice -n 10 -p $$ >/dev/null 2>&1 || true
+
+          echo "=== Building droidmedia (libdroidmedia, minimediaservice, minisfservice, libminisf) ==="
+          m -j3 libdroidmedia minimediaservice minisfservice libminisf
+
+          echo "=== Building RIL / Radio / System shared libs ==="
+          TARGETS=(
+            android.hardware.radio.deprecated@1.0
+            android.hardware.radio.config@1.0
+            android.hardware.radio.config@1.1
+            android.hardware.radio.config@1.2
+            android.hardware.radio@1.0
+            android.hardware.radio@1.1
+            android.hardware.radio@1.2
+            android.hardware.radio@1.3
+            android.hardware.radio@1.4
+            android.hardware.radio@1.5
+            libnetutils
+            libsqlite
+            libjsoncpp
+            libGLESv3
+          )
+          m -j3 "${TARGETS[@]}"
+
+      - name: Package droidmedia + transitive libs + RIL libs tarball
+        run: |
+          PROD="$OUT_DIR/target/product/r8q"
+          STG=/tmp/addon-stage
+          rm -rf "$STG"
+          mkdir -p \
+            "$STG/usr/libexec/droid-hybris/system/bin" \
+            "$STG/usr/libexec/droid-hybris/system/lib64" \
+            "$STG/usr/libexec/droid-hybris/system/etc/init" \
+            "$STG/system/lib64" \
+            "$STG/vendor/lib64"
+
+          # 1. droidmedia binaries, libs, and init rc files
+          cp -av "$PROD/system/bin/minimediaservice" "$STG/usr/libexec/droid-hybris/system/bin/"
+          cp -av "$PROD/system/bin/minisfservice" "$STG/usr/libexec/droid-hybris/system/bin/"
+          cp -av "$PROD/system/lib64/libdroidmedia.so" "$STG/usr/libexec/droid-hybris/system/lib64/"
+          cp -av "$PROD/system/lib64/libminisf.so" "$STG/usr/libexec/droid-hybris/system/lib64/"
+          cp -av "$PROD/system/lib64/libdroidmedia.so" "$STG/system/lib64/"
+          cp -av "$PROD/system/lib64/libminisf.so" "$STG/system/lib64/"
+          cp -av "$ANDROID_ROOT/external/droidmedia/init/"*.rc "$STG/usr/libexec/droid-hybris/system/etc/init/"
+
+          # 2. All freshly built /system/lib64 and /vendor/lib64 libraries from this build
+          #    (includes radio@1.x, radio.config@1.x, radio.deprecated@1.0, libnetutils, libsqlite, libjsoncpp, libGLESv3,
+          #     AND all camera/media transitive deps like libcameraservice, libmediandk, libstagefright, etc.!)
+          for lib in "$PROD/system/lib64/"*.so; do
+            [ -f "$lib" ] || continue
+            b=$(basename "$lib")
+            # Never overwrite bionic/hybris-patched libc/libm/libdl/libselinux
+            case "$b" in
+              libc.so|libm.so|libdl.so|libdl_android.so|libselinux.so|libselinux_stubs.so) continue ;;
+            esac
+            cp -a "$lib" "$STG/system/lib64/"
+            cp -a "$lib" "$STG/usr/libexec/droid-hybris/system/lib64/"
+          done
+          for lib in "$PROD/vendor/lib64/"*.so; do
+            [ -f "$lib" ] || continue
+            cp -a "$lib" "$STG/vendor/lib64/"
+          done
+
+          ls -lh "$STG/usr/libexec/droid-hybris/system/bin/"
+          echo "Total system/lib64 libs packaged: $(ls "$STG/system/lib64/" | wc -l)"
+          echo "Total vendor/lib64 libs packaged: $(ls "$STG/vendor/lib64/" | wc -l)"
+          mkdir -p "$GITHUB_WORKSPACE/android-addon"
+          tar -czf "$GITHUB_WORKSPACE/android-addon/r8q-camera-sim-android14.tar.gz" -C "$STG" .
+          ls -lh "$GITHUB_WORKSPACE/android-addon/"
+
+      - name: Upload Android 14 camera+SIM addon artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: r8q-camera-sim-android14
+          path: android-addon/r8q-camera-sim-android14.tar.gz
+
+  publish-addon:
+    needs: [build-sfos-gst-droid, build-android14-camera-sim]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Publish addon-latest GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p release-files
+          find dist -type f -exec cp -v {} release-files/ \;
+          ls -lh release-files/
+          gh release delete addon-latest --yes 2>/dev/null || true
+          git tag -f addon-latest
+          git push -f origin addon-latest
+          gh release create addon-latest \
+            --title "Addon: Camera (droidmedia + gst-droid) & SIM/RIL libs for S20 FE (r8q)" \
+            --notes "Built droidmedia + gstreamer1.0-droid + Android 14 radio/RIL libs (run #${{ github.run_number }})." \
+            release-files/*
