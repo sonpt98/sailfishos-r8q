@@ -1,0 +1,6 @@
+[Match]
+Driver=cnss_pci
+
+[Link]
+NamePolicy=kernel
+MACAddressPolicy=none
