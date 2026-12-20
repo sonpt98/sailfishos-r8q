@@ -1,4 +1,6 @@
 on post-fs-data
+    write /sys/kernel/boot_adsp/boot 1
+    write /sys/kernel/boot_cdsp/boot 1
     symlink /usr/libexec/droid-hybris/system/apex/com.android.i18n /apex/com.android.i18n
     mkdir /data/vendor/camera 0775 cameraserver camera
     mkdir /data/vendor/qcam 0775 cameraserver camera

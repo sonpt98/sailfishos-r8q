@@ -36,9 +36,9 @@ if [ ! -e /dev/loop-control ]; then
     mknod -m 0660 /dev/loop-control c 10 237 2>/dev/null || true
 fi
 
-# Symlink vendor Wi-Fi (QCA6390) & SDX55M modem firmware into /lib/firmware before droid-hal-init
+# Symlink vendor Wi-Fi (QCA6390), SDX55M modem, and ADSP/CDSP/Venus firmware into /lib/firmware before droid-hal-init
 mkdir -p /lib/firmware
-for f in /vendor/firmware/* /vendor/firmware-modem/image/*; do
+for f in /vendor/firmware/* /vendor/firmware-modem/image/* /vendor/firmware_mnt/image/*; do
     [ -e "$f" ] || continue
     ln -sfn "$f" "/lib/firmware/$(basename "$f")"
 done
