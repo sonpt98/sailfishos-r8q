@@ -92,24 +92,19 @@ jobs:
           PROD="$OUT_DIR/target/product/r8q"
 
           m -j3 \
-            "$PROD/obj/SHARED_LIBRARIES/android.hardware.radio.config@1.1_intermediates/android.hardware.radio.config@1.1.so" \
-            "$PROD/obj/SHARED_LIBRARIES/android.hardware.radio.config@1.2_intermediates/android.hardware.radio.config@1.2.so" \
-            "$PROD/obj/SHARED_LIBRARIES/android.hardware.radio@1.5_intermediates/android.hardware.radio@1.5.so" \
-            "$PROD/obj/SHARED_LIBRARIES/android.hardware.radio@1.6_intermediates/android.hardware.radio@1.6.so"
+            "$PROD/obj/SHARED_LIBRARIES/libandroidicu_intermediates/libandroidicu.so" \
+            "$PROD/obj/SHARED_LIBRARIES/libicuuc_intermediates/libicuuc.so" \
+            "$PROD/obj/SHARED_LIBRARIES/libicui18n_intermediates/libicui18n.so" \
+            "$PROD/obj/SHARED_LIBRARIES/libicu_intermediates/libicu.so"
 
       - name: Package & upload to addon-latest release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           PROD="$OUT_DIR/target/product/r8q"
-          STG=/tmp/radio-stage
-          mkdir -p "$STG/system/lib64" "$STG/vendor/lib64"
-          for name in \
-            android.hardware.radio.config@1.1.so \
-            android.hardware.radio.config@1.2.so \
-            android.hardware.radio@1.5.so \
-            android.hardware.radio@1.6.so
-          do
+          STG=/tmp/icu-stage
+          mkdir -p "$STG/system/lib64" "$STG/usr/libexec/droid-hybris/system/lib64" "$STG/apex/com.android.i18n/etc/icu"
+          for name in libandroidicu.so libicuuc.so libicui18n.so libicu.so; do
             base="${name%.so}"
             src="$PROD/obj/SHARED_LIBRARIES/${base}_intermediates/${name}"
             if [ ! -f "$src" ]; then
@@ -117,9 +112,14 @@ jobs:
             fi
             ls -lh "$src"
             cp -av "$src" "$STG/system/lib64/$name"
-            cp -av "$src" "$STG/vendor/lib64/$name"
+            cp -av "$src" "$STG/usr/libexec/droid-hybris/system/lib64/$name"
           done
-          tar -czf /tmp/r8q-radio-hidl-extra.tar.gz -C "$STG" .
-          ls -lh /tmp/r8q-radio-hidl-extra.tar.gz
+          # Copy ICU data file (.dat) if present in external/icu
+          ICUDAT=$(find "$ANDROID_ROOT/external/icu" -name "icudt*.dat" | head -n 1 || true)
+          if [ -n "$ICUDAT" ] && [ -f "$ICUDAT" ]; then
+            cp -av "$ICUDAT" "$STG/apex/com.android.i18n/etc/icu/"
+          fi
+          tar -czf /tmp/r8q-icu-android14.tar.gz -C "$STG" .
+          ls -lh /tmp/r8q-icu-android14.tar.gz
           cd "$GITHUB_WORKSPACE/port-repo"
-          gh release upload addon-latest /tmp/r8q-radio-hidl-extra.tar.gz --clobber
+          gh release upload addon-latest /tmp/r8q-icu-android14.tar.gz --clobber
