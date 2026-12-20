@@ -1,0 +1,12 @@
+[Unit]
+Description=Allocate isolated binderfs nodes for Waydroid on r8q
+After=local-fs.target droid-hal-init.service
+Before=waydroid-container.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/droid/r8q-waydroid-binder.py
+RemainAfterExit=yes
+
+[Install]
+WantedBy=graphical.target
